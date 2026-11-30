@@ -10,9 +10,7 @@ import (
 	"github.com/zibbp/ganymede/tests/pgtest"
 )
 
-// A finalizing archive must block the automatic check for the same stream.
-// A different stream ID is still allowed.
-func TestActiveStreamArchiveExists(t *testing.T) {
+func TestStreamArchives(t *testing.T) {
 	ctx := t.Context()
 	store := database.NewDatabase(ctx, database.DatabaseConnectionInput{DBString: pgtest.ConnectionString(t), IsWorker: true})
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -34,42 +32,89 @@ func TestActiveStreamArchiveExists(t *testing.T) {
 	}
 
 	vod := createVod("318416374626", utils.PlatformTwitch, utils.ArchiveFinalizing)
-	active, err := service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "318416374626")
+	archives, err := service.streamArchives(ctx, channel.ID, utils.PlatformTwitch, "318416374626")
 	require.NoError(t, err)
-	require.True(t, active, "a finalizing capture must prevent an automatic duplicate")
-
-	for _, status := range []utils.ArchiveStatus{utils.ArchiveQueued, utils.ArchiveRunning, utils.ArchiveFinalizing} {
-		store.Client.Vod.UpdateOneID(vod.ID).SetStatus(status).ExecX(ctx)
-		active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "318416374626")
-		require.NoError(t, err)
-		require.True(t, active, string(status))
-	}
-
-	for _, status := range []utils.ArchiveStatus{utils.ArchiveCompleted, utils.ArchiveFailed} {
-		store.Client.Vod.UpdateOneID(vod.ID).SetStatus(status).ExecX(ctx)
-		active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "318416374626")
-		require.NoError(t, err)
-		require.False(t, active, string(status))
-	}
+	require.Len(t, archives, 1)
+	require.Equal(t, vod.ID, archives[0].ID)
 
 	createVod("other-stream", utils.PlatformTwitch, utils.ArchiveQueued)
-	active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "other-stream")
+	archives, err = service.streamArchives(ctx, channel.ID, utils.PlatformTwitch, "other-stream")
 	require.NoError(t, err)
-	require.True(t, active)
+	require.Len(t, archives, 1)
 
-	active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "unknown-stream")
+	archives, err = service.streamArchives(ctx, channel.ID, utils.PlatformTwitch, "unknown-stream")
 	require.NoError(t, err)
-	require.False(t, active, "a new broadcast has a different stream ID")
+	require.Empty(t, archives, "a new broadcast has a different stream ID")
 
-	active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "")
+	archives, err = service.streamArchives(ctx, channel.ID, utils.PlatformTwitch, "")
 	require.NoError(t, err)
-	require.False(t, active)
+	require.Empty(t, archives)
 
 	createVod("youtube-stream", utils.PlatformYoutube, utils.ArchiveRunning)
-	active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformYoutube, "youtube-stream")
+	archives, err = service.streamArchives(ctx, channel.ID, utils.PlatformYoutube, "youtube-stream")
 	require.NoError(t, err)
-	require.True(t, active)
-	active, err = service.activeStreamArchiveExists(ctx, channel.ID, utils.PlatformTwitch, "youtube-stream")
+	require.Len(t, archives, 1)
+	archives, err = service.streamArchives(ctx, channel.ID, utils.PlatformTwitch, "youtube-stream")
 	require.NoError(t, err)
-	require.False(t, active, "stream identity includes the platform")
+	require.Empty(t, archives, "stream identity includes the platform")
+}
+
+func TestShouldResumeArchive(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		statuses   []utils.ArchiveStatus
+		streamLive bool
+		want       bool
+	}{
+		{name: "no archive", streamLive: true, want: false},
+		{name: "queued capture", statuses: []utils.ArchiveStatus{utils.ArchiveQueued}, streamLive: true, want: false},
+		{name: "running capture", statuses: []utils.ArchiveStatus{utils.ArchiveRunning}, streamLive: true, want: false},
+		{name: "finalizing while live", statuses: []utils.ArchiveStatus{utils.ArchiveFinalizing}, streamLive: true, want: true},
+		{name: "completed while live", statuses: []utils.ArchiveStatus{utils.ArchiveCompleted}, streamLive: true, want: true},
+		{name: "failed while live", statuses: []utils.ArchiveStatus{utils.ArchiveFailed}, streamLive: true, want: true},
+		{name: "completed after stream ended", statuses: []utils.ArchiveStatus{utils.ArchiveCompleted}, streamLive: false, want: false},
+		{name: "failed after stream ended", statuses: []utils.ArchiveStatus{utils.ArchiveFailed}, streamLive: false, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			archives := make([]*ent.Vod, 0, len(tt.statuses))
+			for _, status := range tt.statuses {
+				archives = append(archives, &ent.Vod{Status: status})
+			}
+			require.Equal(t, tt.want, shouldResumeArchive(archives, tt.streamLive))
+		})
+	}
+}
+
+func TestHasActiveCapture(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		statuses []utils.ArchiveStatus
+		want     bool
+	}{
+		{name: "queued", statuses: []utils.ArchiveStatus{utils.ArchiveQueued}, want: true},
+		{name: "running", statuses: []utils.ArchiveStatus{utils.ArchiveRunning}, want: true},
+		{name: "finalizing", statuses: []utils.ArchiveStatus{utils.ArchiveFinalizing}, want: false},
+		{name: "completed", statuses: []utils.ArchiveStatus{utils.ArchiveCompleted}, want: false},
+		{name: "failed", statuses: []utils.ArchiveStatus{utils.ArchiveFailed}, want: false},
+		{name: "mixed", statuses: []utils.ArchiveStatus{utils.ArchiveCompleted, utils.ArchiveRunning}, want: true},
+		{name: "none", statuses: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			archives := make([]*ent.Vod, 0, len(tt.statuses))
+			for _, status := range tt.statuses {
+				archives = append(archives, &ent.Vod{Status: status})
+			}
+			require.Equal(t, tt.want, hasActiveCapture(archives))
+		})
+	}
 }
