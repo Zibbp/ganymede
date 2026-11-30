@@ -735,6 +735,7 @@
     "blacklistCategoriesLiveDescription": "Do not archive live streams and videos that are in the selected categories",
     "categoriesLoadButton": "Load Categories",
     "categoriesSearchPlaceholder": "Search categories...",
+    "categoriesCreateLabel": "Add \"{name}\"",
     "submitButton": "Create Watched Channel(s)",
     "editButton": "Edit Watched Channel",
     "updateMetadataLabel": "Update Metadata",
