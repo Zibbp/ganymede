@@ -212,7 +212,15 @@ func twitchVideoDownloadArgs(quality, url, outputPath, configArgs string) []stri
 }
 
 // DownloadTwitchVideo downloads a Twitch video.
-func DownloadTwitchVideo(ctx context.Context, video ent.Vod) error {
+func DownloadTwitchVideo(ctx context.Context, video ent.Vod) (err error) {
+	env := config.GetEnvConfig()
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video", string(utils.TaskDownloadVideo))
+	if err != nil {
+		return err
+	}
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging output to %s", taskLog.path)
+
 	// Get video channel
 	videoChannel := video.QueryChannel()
 	channel, err := videoChannel.Only(ctx)
@@ -220,21 +228,6 @@ func DownloadTwitchVideo(ctx context.Context, video ent.Vod) error {
 		return err
 	}
 	video.Edges.Channel = channel
-
-	env := config.GetEnvConfig()
-
-	// Open download log file
-	logFilePath := fmt.Sprintf("%s/%s-video.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging output to %s", logFilePath)
 
 	// Create the Twitch URL based on video type
 	url := utils.CreateTwitchURL(video.ExtID, video.Type, video.Edges.Channel.Name)
@@ -293,8 +286,8 @@ func DownloadTwitchVideo(ctx context.Context, video ent.Vod) error {
 
 	log.Debug().Str("video_id", video.ID.String()).Str("cmd", strings.Join(cmd.Args, " ")).Msgf("running yt-dlp")
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	cmd.SysProcAttr = vodArchiveProcessAttributes()
 	done, err := startArchiveCommand(cmd)
@@ -326,9 +319,16 @@ func DownloadTwitchVideo(ctx context.Context, video ent.Vod) error {
 	return nil
 }
 
-func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Channel, startChat chan bool) error {
+func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Channel, startChat chan bool) (err error) {
 	video.Edges.Channel = &channel
 	env := config.GetEnvConfig()
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video", string(utils.TaskDownloadLiveVideo))
+	if err != nil {
+		return err
+	}
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", taskLog.path)
+
 	monitorStalls := !env.DisableLiveArchiveStallCheck
 	var stallTimeout time.Duration
 	if monitorStalls {
@@ -338,20 +338,6 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 			log.Warn().Int("configured_seconds", env.LiveArchiveStallTimeoutSeconds).Int("default_seconds", liveArchiveStallDefaultSeconds).Msg("live archive stall timeout must be at least 30 seconds; using default")
 		}
 	}
-
-	// open video log file
-	logFilePath := fmt.Sprintf("%s/%s-video.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", logFilePath)
 
 	proxyFound := false // Whether a proxy was found
 	var masterPlaylist *hls.Multivariant
@@ -464,8 +450,8 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 	// start chat download
 	startChat <- true
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	done, err := startArchiveCommand(cmd)
 	if progressWriter != nil {
@@ -692,34 +678,27 @@ func vodArchiveProcessAttributes() *syscall.SysProcAttr {
 	}
 }
 
-func ConvertVideoToHLS(ctx context.Context, video ent.Vod) error {
+func ConvertVideoToHLS(ctx context.Context, video ent.Vod) (err error) {
 	env := config.GetEnvConfig()
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video-convert", string(utils.TaskPostProcessVideo))
+	if err != nil {
+		return err
+	}
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", taskLog.path)
+
 	captureID := liveCaptureID(video)
 	playlistPath := filepath.Join(video.TmpVideoHlsPath, captureID+"-video.m3u8")
 	segmentPattern := filepath.Join(video.TmpVideoHlsPath, captureID+"_segment%06d.m4s")
 	initFilename := fmt.Sprintf("%s_init.mp4", captureID)
 	ffmpegArgs := []string{"-y", "-hide_banner", "-i", video.TmpVideoConvertPath, "-c", "copy", "-start_number", "0", "-hls_time", "10", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "append_list+independent_segments", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", initFilename, "-hls_segment_filename", segmentPattern, "-f", "hls", playlistPath}
 
-	// open log file
-	logFilePath := fmt.Sprintf("%s/%s-video-convert.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", logFilePath)
-
 	log.Debug().Str("video_id", video.ID.String()).Str("cmd", strings.Join(ffmpegArgs, " ")).Msgf("running ffmpeg")
 
 	cmd := osExec.CommandContext(ctx, "ffmpeg", ffmpegArgs...)
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("error starting ffmpeg: %w", err)
@@ -758,26 +737,20 @@ func buildHlsToMp4FFmpegArgs(video ent.Vod, playlistPath, exportPath, configFfmp
 }
 
 // ExportHlsToMp4 creates an MP4 from the finalized live HLS playlist.
-func ExportHlsToMp4(ctx context.Context, video ent.Vod, exportPath string) error {
+func ExportHlsToMp4(ctx context.Context, video ent.Vod, exportPath string) (err error) {
 	env := config.GetEnvConfig()
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video-convert", string(utils.TaskPostProcessVideo))
+	if err != nil {
+		return err
+	}
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg MP4 export output to %s", taskLog.path)
+
 	playlistPath := filepath.Join(video.TmpVideoHlsPath, liveCaptureID(video)+"-video.m3u8")
 	starts, err := probeMediaStreamStarts(ctx, playlistPath)
 	if err != nil {
 		return fmt.Errorf("probe HLS stream starts: %w", err)
 	}
-
-	// Append to the convert log to preserve ffmpeg output.
-	logFilePath := fmt.Sprintf("%s/%s-video-convert.log", env.LogsDir, video.ID.String())
-	file, err := os.OpenFile(logFilePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg MP4 export output to %s", logFilePath)
 
 	// Export atomically via a sibling temp file so crashes leave no partial.
 	tmpExportPath, commit, cleanup, err := tempExportTarget(exportPath)
@@ -789,10 +762,10 @@ func ExportHlsToMp4(ctx context.Context, video ent.Vod, exportPath string) error
 	return exportWithTimestampRepair(ctx, video.ID.String(), tmpExportPath,
 		func(normalizeTimestamps bool) error {
 			args := buildHlsToMp4FFmpegArgs(video, playlistPath, tmpExportPath, config.Get().Parameters.VideoConvert, normalizeTimestamps, starts)
-			return runHlsToMp4FFmpeg(ctx, video, args, tmpExportPath, file)
+			return runHlsToMp4FFmpeg(ctx, video, args, tmpExportPath, taskLog.file)
 		},
 		commit,
-		file,
+		taskLog.file,
 	)
 }
 
@@ -982,24 +955,18 @@ func runHlsToMp4FFmpeg(ctx context.Context, video ent.Vod, ffmpegArgs []string, 
 	return nil
 }
 
-func PostProcessVideo(ctx context.Context, video ent.Vod) error {
+func PostProcessVideo(ctx context.Context, video ent.Vod) (err error) {
 	env := config.GetEnvConfig()
 	configFfmpegArgs := config.Get().Parameters.VideoConvert
 
-	// open log file
-	logFilePath := fmt.Sprintf("%s/%s-video-convert.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video-convert", string(utils.TaskPostProcessVideo))
 	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
+		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", logFilePath)
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging ffmpeg output to %s", taskLog.path)
 
-	return postProcessVideo(ctx, video, configFfmpegArgs, file)
+	return postProcessVideo(ctx, video, configFfmpegArgs, taskLog.file)
 }
 
 // exportWithTimestampRepair probes the muxed result and normalizes the shared
@@ -1118,20 +1085,14 @@ func buildPostProcessVideoFFmpegArgs(video ent.Vod, configFfmpegArgs string, nor
 	return ffmpegArgs
 }
 
-func DownloadTwitchChat(ctx context.Context, video ent.Vod) error {
+func DownloadTwitchChat(ctx context.Context, video ent.Vod) (err error) {
 	env := config.GetEnvConfig()
-	// open log file
-	logFilePath := fmt.Sprintf("%s/%s-chat.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "chat", string(utils.TaskDownloadChat))
 	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
+		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging chatdownload output to %s", logFilePath)
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging chatdownload output to %s", taskLog.path)
 
 	var cmdArgs []string
 	cmdArgs = append(cmdArgs, "chatdownload", "--id", video.ExtID, "--embed-images", "--collision", "overwrite")
@@ -1148,8 +1109,8 @@ func DownloadTwitchChat(ctx context.Context, video ent.Vod) error {
 
 	cmd := osExec.CommandContext(ctx, "TwitchDownloaderCLI", cmdArgs...)
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("error starting TwitchDownloader: %w", err)
@@ -1184,20 +1145,14 @@ func DownloadTwitchChat(ctx context.Context, video ent.Vod) error {
 	return nil
 }
 
-func RenderTwitchChat(ctx context.Context, video ent.Vod) error {
+func RenderTwitchChat(ctx context.Context, video ent.Vod) (err error) {
 	env := config.GetEnvConfig()
-	// open log file
-	logFilePath := fmt.Sprintf("%s/%s-chat-render.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "chat-render", string(utils.TaskRenderChat))
 	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
+		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging TwitchDownloaderCLI output to %s", logFilePath)
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging TwitchDownloaderCLI output to %s", taskLog.path)
 
 	var cmdArgs []string
 
@@ -1213,8 +1168,8 @@ func RenderTwitchChat(ctx context.Context, video ent.Vod) error {
 
 	cmd := osExec.CommandContext(ctx, "TwitchDownloaderCLI", cmdArgs...)
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("error starting TwitchDownloader: %w", err)
@@ -1243,7 +1198,7 @@ func RenderTwitchChat(ctx context.Context, video ent.Vod) error {
 			}
 
 			// Check if log output indicates no messages
-			noElements, err := checkLogForNoElements(logFilePath)
+			noElements, err := checkLogForNoElements(taskLog.path)
 			if err == nil && noElements {
 				return errors.ErrNoChatMessages
 			}
@@ -1312,20 +1267,14 @@ func checkLogForNoElements(logFilePath string) (bool, error) {
 	return false, nil
 }
 
-func UpdateTwitchChat(ctx context.Context, video ent.Vod) error {
+func UpdateTwitchChat(ctx context.Context, video ent.Vod) (err error) {
 	env := config.GetEnvConfig()
-	// open log file
-	logFilePath := fmt.Sprintf("%s/%s-chat-convert.log", env.LogsDir, video.ID.String())
-	file, err := os.Create(logFilePath)
+	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "chat-convert", string(utils.TaskConvertChat))
 	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
+		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Debug().Err(err).Msg("failed to close log file")
-		}
-	}()
-	log.Debug().Str("video_id", video.ID.String()).Msgf("logging TwitchDownloader output to %s", logFilePath)
+	defer func() { taskLog.finish(err) }()
+	log.Debug().Str("video_id", video.ID.String()).Msgf("logging TwitchDownloader output to %s", taskLog.path)
 
 	var cmdArgs []string
 	cmdArgs = append(cmdArgs, "chatupdate", "-i", video.TmpLiveChatConvertPath, "--embed-missing", "--collision", "overwrite")
@@ -1343,8 +1292,8 @@ func UpdateTwitchChat(ctx context.Context, video ent.Vod) error {
 
 	cmd := osExec.CommandContext(ctx, "TwitchDownloaderCLI", cmdArgs...)
 
-	cmd.Stderr = file
-	cmd.Stdout = file
+	cmd.Stderr = taskLog.file
+	cmd.Stdout = taskLog.file
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("error starting TwitchDownloader: %w", err)
