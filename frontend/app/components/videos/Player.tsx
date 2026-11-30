@@ -33,6 +33,17 @@ interface Params {
   ref: GanymedePlayerRef;
 }
 
+// The instant is viewer-local; include the zone so a different local clock is not mistaken for a wrong time.
+const formatTimeZone = (date: Date): string => {
+  try {
+    return new Intl.DateTimeFormat(undefined, { timeZoneName: 'shortOffset' })
+      .formatToParts(date)
+      .find((part) => part.type === 'timeZoneName')?.value ?? '';
+  } catch {
+    return '';
+  }
+};
+
 const AbsoluteTimePopup = ({ startedAt, currentTime }: { startedAt: string | Date; currentTime: number }) => {
   const t = useTranslations('VideoComponents');
   const pinnedPosition = useSettingsStore((state) => state.absoluteTimePinnedPosition);
@@ -66,6 +77,7 @@ const AbsoluteTimePopup = ({ startedAt, currentTime }: { startedAt: string | Dat
     () => dayjs(startedAt).add(flooredCurrentTime, 'second'),
     [startedAt, flooredCurrentTime],
   );
+  const timeZone = useMemo(() => formatTimeZone(absoluteTime.toDate()), [absoluteTime]);
 
   return (
     <FloatingWindow
@@ -85,7 +97,9 @@ const AbsoluteTimePopup = ({ startedAt, currentTime }: { startedAt: string | Dat
       role="dialog"
       aria-label={t('absoluteTime')}
     >
-      <span className={classes.absoluteTimeText}>{absoluteTime.format('YYYY-MM-DD HH:mm:ss')}</span>
+      <span className={classes.absoluteTimeText}>
+        {absoluteTime.format('YYYY-MM-DD HH:mm:ss')}{timeZone ? ` ${timeZone}` : ''}
+      </span>
       <ActionIcon
         className={classes.absoluteTimePin}
         variant="subtle"

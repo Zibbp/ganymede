@@ -69,4 +69,5 @@
   font-family: var(--mantine-font-family-monospace);
   font-size: 0.9rem;
   font-weight: 600;
+  white-space: nowrap;
 }
