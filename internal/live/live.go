@@ -458,30 +458,13 @@ OUTER:
 					}
 				}
 
-				// Skip if this stream already has an unfinished archive.
-				// Manual starts can still split a live stream.
-				alreadyArchiving, err := s.activeStreamArchiveExists(ctx, lwc.Edges.Channel.ID, utils.PlatformTwitch, stream.ID)
+				startArchive, err := s.shouldStartLiveArchive(ctx, lwc, stream)
 				if err != nil {
-					log.Error().Err(err).Msg("error checking for active stream archive")
-				}
-				if alreadyArchiving {
-					log.Debug().Msgf("%s is already being archived", lwc.Edges.Channel.Name)
+					log.Error().Err(err).Msg("error checking if stream should be archived")
 					continue OUTER
 				}
-
-				// Check if the stream is really live or if the API is just slow to update (GH#760)
-				// This is behind an experimental flag
-				if config.Get().Experimental.BetterLiveStreamDetectionAndCleanup {
-					log.Debug().Msgf("checking if %s is really live", lwc.Edges.Channel.Name)
-					isLive, err := s.PlatformTwitch.CheckIfStreamIsLive(ctx, lwc.Edges.Channel.Name)
-					if err != nil {
-						log.Error().Err(err).Msg("error checking if stream is live")
-						continue OUTER
-					}
-					if !isLive {
-						log.Info().Msgf("%s is not live, skipping archiving", lwc.Edges.Channel.Name)
-						continue OUTER
-					}
+				if !startArchive {
+					continue OUTER
 				}
 
 				// Archive stream
@@ -568,18 +551,71 @@ func channelInLiveStreamInfo(a string, list []platform.LiveStreamInfo) platform.
 	return platform.LiveStreamInfo{}
 }
 
-// activeStreamArchiveExists reports whether the stream has an unfinished archive.
-// Finalizing counts because Twitch can report a just-ended stream as live.
-func (s *Service) activeStreamArchiveExists(ctx context.Context, channelID uuid.UUID, videoPlatform utils.VideoPlatform, streamID string) (bool, error) {
+// shouldStartLiveArchive reports whether the automatic check should start a capture.
+func (s *Service) shouldStartLiveArchive(ctx context.Context, lwc *ent.Live, stream platform.LiveStreamInfo) (bool, error) {
+	archives, err := s.streamArchives(ctx, lwc.Edges.Channel.ID, utils.PlatformTwitch, stream.ID)
+	if err != nil {
+		return false, fmt.Errorf("check existing stream archives: %w", err)
+	}
+	if len(archives) > 0 {
+		if hasActiveCapture(archives) {
+			log.Debug().Msgf("%s is already being archived", lwc.Edges.Channel.Name)
+			return false, nil
+		}
+		streamIsLive, err := s.PlatformTwitch.CheckIfStreamIsLive(ctx, lwc.Edges.Channel.Name)
+		if err != nil {
+			return false, fmt.Errorf("check if stream is live: %w", err)
+		}
+		if !shouldResumeArchive(archives, streamIsLive) {
+			log.Info().Msgf("%s is not live, skipping archiving", lwc.Edges.Channel.Name)
+			return false, nil
+		}
+		return true, nil
+	}
+
+	// Check if the stream is really live or if the API is just slow to update (GH#760).
+	if config.Get().Experimental.BetterLiveStreamDetectionAndCleanup {
+		log.Debug().Msgf("checking if %s is really live", lwc.Edges.Channel.Name)
+		isLive, err := s.PlatformTwitch.CheckIfStreamIsLive(ctx, lwc.Edges.Channel.Name)
+		if err != nil {
+			return false, fmt.Errorf("check if stream is live: %w", err)
+		}
+		if !isLive {
+			log.Info().Msgf("%s is not live, skipping archiving", lwc.Edges.Channel.Name)
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+// streamArchives returns every archive for the stream, in any state.
+func (s *Service) streamArchives(ctx context.Context, channelID uuid.UUID, videoPlatform utils.VideoPlatform, streamID string) ([]*ent.Vod, error) {
 	if streamID == "" {
-		return false, nil
+		return nil, nil
 	}
 	return s.Store.Client.Vod.Query().Where(
 		entVod.HasChannelWith(channel.ID(channelID)),
 		entVod.PlatformEQ(videoPlatform),
 		entVod.ExtStreamID(streamID),
-		entVod.StatusIn(utils.ActiveArchiveStatuses()...),
-	).Exist(ctx)
+	).All(ctx)
+}
+
+// hasActiveCapture reports whether a capture is queued or running.
+func hasActiveCapture(archives []*ent.Vod) bool {
+	for _, archive := range archives {
+		if archive.Status == utils.ArchiveQueued || archive.Status == utils.ArchiveRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldResumeArchive reports whether a stopped archive should be followed by
+// another capture. The stream is checked separately so an outage can resume
+// while a stale live status after the stream ended does not.
+func shouldResumeArchive(archives []*ent.Vod, streamLive bool) bool {
+	return len(archives) > 0 && !hasActiveCapture(archives) && streamLive
 }
 
 // updateLiveStreamArchiveChapter updates the last chapter of a live stream archive if the category has changed.
