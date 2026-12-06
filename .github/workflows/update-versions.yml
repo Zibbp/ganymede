@@ -2,86 +2,72 @@ name: Update Dependency Versions
 
 on:
   schedule:
-    - cron: "0 21 * * 1" # every Monday at 6 AM UTC
+    - cron: "0 21 * * *" # daily at 21:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
-  update-dependencies:
+  update-versions:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install jq
-        run: sudo apt-get install -y jq
-
-      - name: Update versions in Dockerfile
+      - name: Update versions in Dockerfiles
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
+          set -euo pipefail
 
-          FILES=("Dockerfile" ".devcontainer/Dockerfile")
+          files=("Dockerfile" ".devcontainer/Dockerfile")
 
           get_latest_release() {
-            curl --silent "https://api.github.com/repos/$1/releases/latest" | jq -r .tag_name
+            gh api "repos/$1/releases/latest" --jq '.tag_name'
           }
 
-          yt_dlp_ver=$(get_latest_release yt-dlp/yt-dlp)
-          twitch_ver=$(get_latest_release lay295/TwitchDownloader)
+          # BtbN only publishes a rolling "latest" release; the stable FFmpeg
+          # version is encoded in the asset name.
+          get_latest_ffmpeg() {
+            gh api repos/BtbN/FFmpeg-Builds/releases/latest --jq '.assets[].name' \
+              | sed -nE 's/^ffmpeg-n([0-9]+(\.[0-9]+)*)-latest-linux64-gpl-\1\.tar\.xz$/\1/p' \
+              | sort -V \
+              | tail -n 1
+          }
 
-          echo "Latest yt-dlp: $yt_dlp_ver"
-          echo "Latest twitchdownloader: $twitch_ver"
+          yt_dlp_version="$(get_latest_release yt-dlp/yt-dlp)"
+          twitchdownloader_version="$(get_latest_release lay295/TwitchDownloader)"
+          ffmpeg_version="$(get_latest_ffmpeg)"
 
-          for FILE in "${FILES[@]}"; do
-            echo "Updating $FILE..."
-            sed -i -E "s/^(ARG YT_DLP_VERSION=\").*\"/\1$yt_dlp_ver\"/" "$FILE"
-            sed -i -E "s/^(ARG TWITCHDOWNLOADER_VERSION=\").*\"/\1$twitch_ver\"/" "$FILE"
-          done
+          printf 'Latest yt-dlp: %s\n' "${yt_dlp_version}"
+          printf 'Latest TwitchDownloader: %s\n' "${twitchdownloader_version}"
+          printf 'Latest FFmpeg: %s\n' "${ffmpeg_version}"
 
-      - name: Commit changes
-        id: commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          BRANCH="ci-update-versions-$(date +'%Y%m%d%H%M%S')"
-
-          if git diff --quiet; then
-            echo "No changes"
-            echo "commit_needed=false" >> $GITHUB_OUTPUT
-            echo "branch_name=$BRANCH" >> $GITHUB_OUTPUT
-          else
-            echo "Changes detected:"
-            git diff
-
-            # Delete existing local branch if needed
-            if git show-ref --verify --quiet refs/heads/$BRANCH; then
-              git branch -D $BRANCH
-            fi
-
-            # Optional: delete remote branch if it exists
-            if git ls-remote --exit-code --heads origin $BRANCH > /dev/null; then
-              git push origin --delete $BRANCH
-            fi
-
-            git checkout -b $BRANCH
-            git add Dockerfile .devcontainer/Dockerfile
-            git commit -m "Update ARG package versions in Dockerfile"
-            git push --set-upstream origin $BRANCH
-
-            echo "commit_needed=true" >> $GITHUB_OUTPUT
-            echo "branch_name=$BRANCH" >> $GITHUB_OUTPUT
+          if [[ -z "${yt_dlp_version}" || -z "${twitchdownloader_version}" || -z "${ffmpeg_version}" ]]; then
+            echo "Failed to determine one or more latest versions" >&2
+            exit 1
           fi
 
-      - name: Create pull request
-        if: steps.commit.outputs.commit_needed == 'true'
+          for file in "${files[@]}"; do
+            sed -i -E \
+              -e "s/^(ARG YT_DLP_VERSION=\").*\"/\1${yt_dlp_version}\"/" \
+              -e "s/^(ARG TWITCHDOWNLOADER_VERSION=\").*\"/\1${twitchdownloader_version}\"/" \
+              -e "s/^(ARG FFMPEG_VERSION=\").*\"/\1${ffmpeg_version}\"/" \
+              "${file}"
+          done
+
+      - name: Create or update pull request
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: Update ARG versions in Dockerfile
-          title: "Update ARG versions in Dockerfile"
+          token: ${{ github.token }}
+          branch: ci/update-dependency-versions
+          delete-branch: true
+          commit-message: "build: update Dockerfile dependency versions"
+          title: "build: update Dockerfile dependency versions"
           body: |
-            Automatically updated versions of:
+            Automated update of the Dockerfile dependency versions:
             - yt-dlp
             - TwitchDownloader
-          branch: ${{ steps.commit.outputs.branch_name }}
-          base: main
+            - FFmpeg
