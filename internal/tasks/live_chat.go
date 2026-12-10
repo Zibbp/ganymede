@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/rs/zerolog/log"
+	"github.com/zibbp/ganymede/ent"
+	entChapter "github.com/zibbp/ganymede/ent/chapter"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/platform"
@@ -193,11 +196,11 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 	}
 
 	// get channel
-	platform, err := PlatformFromContext(ctx)
+	platformService, err := PlatformFromContext(ctx)
 	if err != nil {
 		return err
 	}
-	channel, err := platform.GetChannel(ctx, &dbItems.Channel.Name, nil)
+	channel, err := platformService.GetChannel(ctx, &dbItems.Channel.Name, nil)
 	if err != nil {
 		return err
 	}
@@ -207,32 +210,9 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 	}
 
 	// need the ID of a previous video for channel emotes and badges
-	videos, err := platform.GetVideos(ctx, channel.ID, "archive", false, false)
+	videos, err := platformService.GetVideos(ctx, channel.ID, platform.VideoTypeArchive, false, false)
 	if err != nil {
 		return err
-	}
-
-	// TODO: repalce with something else?
-	// attempt to find video of current livestream
-	var previousVideoID string
-	for _, video := range videos {
-		if video.ID == dbItems.Video.ExtID {
-			previousVideoID = video.ID
-			// update the video item in the database
-			_, err = dbItems.Video.Update().SetExtID(video.ID).Save(ctx)
-			if err != nil {
-				return err
-			}
-			break
-		}
-	}
-
-	// if no previous video, use the first video
-	if previousVideoID == "" && len(videos) > 0 {
-		previousVideoID = videos[0].ID
-		// if no videos at all, use a random id
-	} else if previousVideoID == "" {
-		previousVideoID = "132195945"
 	}
 
 	// Convert chat truncated to the finalized video duration.
@@ -241,10 +221,38 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 		return err
 	}
 
-	videoStartTime, err := resolveLiveChatVideoStartTime(ctx, store, platform, dbItems, videos, videoDurationSec)
+	videoStartTime, platformVod, err := resolveLiveChatVideoStartTime(ctx, store, platformService, dbItems, videos, videoDurationSec)
 	if err != nil {
 		return err
 	}
+
+	// The poll in resolveLiveChatVideoStartTime may find the VOD after the
+	// initial fetch; prefer it so chat metadata and the DB match that VOD.
+	if platformVod != nil {
+		videos = append([]platform.VideoInfo{*platformVod}, videos...)
+	}
+	previousVideoID, matchedVideo := selectLiveChatVideoReference(videos, dbItems.Video.ExtID, dbItems.Video.ExtStreamID)
+	if matchedVideo != nil && dbItems.Video.ExtID != matchedVideo.ID {
+		updatedVideo, err := dbItems.Video.Update().SetExtID(matchedVideo.ID).Save(ctx)
+		if err != nil {
+			return err
+		}
+		dbItems.Video = *updatedVideo
+	}
+	chapterOffsetSeconds := 0.0
+	if matchedVideo != nil && !videoStartTime.IsZero() && !matchedVideo.CreatedAt.IsZero() {
+		chapterOffsetSeconds = videoStartTime.Sub(matchedVideo.CreatedAt).Seconds()
+	}
+
+	chapters, err := dbItems.Video.QueryChapters().Order(ent.Asc(entChapter.FieldStart)).All(ctx)
+	if err != nil {
+		return err
+	}
+	chapterOriginOffset := 0.0
+	if !dbItems.Video.CreatedAt.IsZero() && !videoStartTime.IsZero() {
+		chapterOriginOffset = dbItems.Video.CreatedAt.Sub(videoStartTime).Seconds()
+	}
+	chatChapters := normalizeLiveChatChapters(chapters, chapterOriginOffset, videoDurationSec)
 
 	err = utils.ConvertTwitchLiveChatToTDLChat(dbItems.Video.TmpLiveChatDownloadPath, dbItems.Video.TmpLiveChatConvertPath, dbItems.Channel.Name, dbItems.Video.ID.String(), dbItems.Video.ExtID, channelIdInt, videoStartTime, string(previousVideoID), videoDurationSec)
 	if err != nil {
@@ -256,7 +264,19 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 	if err != nil {
 		return err
 	}
-	if err := utils.EnrichTwitchChatMetadataFromLiveChat(dbItems.Video.TmpLiveChatDownloadPath, dbItems.Video.TmpChatDownloadPath); err != nil {
+	// chatupdate fills video metadata from the reference VOD; when that VOD is
+	// an older stream (or a fixed fallback), replace it with this archive's
+	// authoritative values while keeping the embedded emotes/badges. The final
+	// video.id is the archive's own external ID, not the enrichment carrier.
+	if err := utils.FinalizeTwitchChatMetadataFromLiveChat(dbItems.Video.TmpLiveChatDownloadPath, dbItems.Video.TmpChatDownloadPath, &utils.TwitchChatVideoMetadata{
+		ID:                   dbItems.Video.ExtID,
+		Title:                dbItems.Video.Title,
+		CreatedAt:            videoStartTime,
+		LengthSeconds:        videoDurationSec,
+		Chapters:             chatChapters,
+		ChapterOffsetSeconds: chapterOffsetSeconds,
+		MatchedVOD:           matchedVideo != nil,
+	}); err != nil {
 		return err
 	}
 
@@ -283,6 +303,89 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 	}
 
 	return nil
+}
+
+// selectLiveChatVideoReference returns the platform video ID passed to
+// TwitchDownloaderCLI for emote and badge enrichment. Live archives start with
+// ExtID set to the broadcast/stream ID, so the stream ID is the durable match;
+// ExtID is preferred when an earlier run (or UpdateStreamVideoId) already
+// replaced it with the published VOD ID. When no matching VOD exists yet, the
+// newest channel VOD (or a fixed fallback) keeps TwitchDownloader able to
+// resolve emotes and badges.
+func selectLiveChatVideoReference(videos []platform.VideoInfo, extID, extStreamID string) (string, *platform.VideoInfo) {
+	// Live archives start with ExtID equal to ExtStreamID (both the broadcast
+	// ID). Only prefer ExtID once it has been replaced with a published VOD.
+	if extID != "" && extID != extStreamID {
+		for i := range videos {
+			if videos[i].ID == extID {
+				return videos[i].ID, &videos[i]
+			}
+		}
+	}
+
+	if extStreamID != "" {
+		if vod := pickStreamVod(videos, extStreamID); vod != nil {
+			return vod.ID, vod
+		}
+	}
+
+	if len(videos) > 0 {
+		return videos[0].ID, nil
+	}
+
+	return "132195945", nil
+}
+
+// normalizeLiveChatChapters converts live chapter offsets from Vod.CreatedAt
+// (the origin used by the live chapter watcher) to videoStartTime, the finalized
+// recording anchor. Open-ended chapters keep their zero end sentinel, endpoints
+// already closed at the finalized duration are left alone, and chapters entirely
+// before the recording start are dropped.
+func normalizeLiveChatChapters(chapters []*ent.Chapter, originOffsetSeconds float64, videoDurationSeconds int) []utils.TwitchChatVideoChapter {
+	result := make([]utils.TwitchChatVideoChapter, 0, len(chapters))
+	for i, chapter := range chapters {
+		start := int(math.Round(float64(chapter.Start) + originOffsetSeconds))
+		if start < 0 {
+			start = 0
+		}
+
+		end := 0
+		if chapter.End != 0 {
+			end = chapter.End
+			if chapterEndClosedByWatcher(chapters, i, videoDurationSeconds) {
+				end = int(math.Round(float64(end) + originOffsetSeconds))
+			}
+			if end <= 0 {
+				continue
+			}
+			if end < start {
+				end = start
+			}
+		}
+
+		result = append(result, utils.TwitchChatVideoChapter{
+			Type:         chapter.Type,
+			Title:        chapter.Title,
+			StartSeconds: start,
+			EndSeconds:   end,
+		})
+	}
+	return result
+}
+
+// chapterEndClosedByWatcher reports whether chapter i's end is on the live
+// watcher's Vod.CreatedAt timeline rather than the finalized recording timeline.
+// The watcher closes a chapter at the same second the next chapter starts;
+// media post-processing only closes the final open chapter at the recording
+// duration.
+func chapterEndClosedByWatcher(chapters []*ent.Chapter, i int, videoDurationSeconds int) bool {
+	if chapters[i].End == 0 {
+		return false
+	}
+	if i+1 < len(chapters) {
+		return chapters[i+1].Start == chapters[i].End
+	}
+	return videoDurationSeconds <= 0 || chapters[i].End != videoDurationSeconds
 }
 
 // resolveLiveChatVideoDurationSec returns the finalized duration for chat
@@ -354,22 +457,26 @@ func pickStreamVod(videos []platform.VideoInfo, extStreamID string) *platform.Vi
 // resolveLiveChatVideoStartTime returns the wall-clock time that video second
 // 0 of a live archive corresponds to: platform VOD stream end minus captured
 // duration (the capture drains buffered content until the stream ends), so
-// chat offsets align with the captured media. Fallbacks and sanity-bound
+// chat offsets align with the captured media. It also returns the published VOD
+// for the archived broadcast when one is known. Fallbacks and sanity-bound
 // failures anchor to the capture start (queue chat_start); persistence
 // failures abort the conversion so River can retry.
-func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database, platformService platform.Platform, dbItems *GetDatabaseItemsResponse, platformVideos []platform.VideoInfo, videoDurationSec int) (time.Time, error) {
+func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database, platformService platform.Platform, dbItems *GetDatabaseItemsResponse, platformVideos []platform.VideoInfo, videoDurationSec int) (time.Time, *platform.VideoInfo, error) {
 	logger := log.With().
 		Str("queue_id", dbItems.Queue.ID.String()).
 		Str("video_id", dbItems.Video.ID.String()).
 		Str("channel", dbItems.Channel.Name).
 		Logger()
 
+	platformVod := pickStreamVod(platformVideos, dbItems.Video.ExtStreamID)
+
 	reference := dbItems.Queue.ChatStart
 	if reference.IsZero() {
 		reference = dbItems.Video.CreatedAt
 	}
 	if reference.IsZero() || videoDurationSec <= 0 {
-		return persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		start, err := persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		return start, platformVod, err
 	}
 
 	// A manually stopped or interrupted capture has no final broadcast end yet.
@@ -378,16 +485,16 @@ func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database
 		stream, err := platformService.GetLiveStream(ctx, dbItems.Channel.Name)
 		if err != nil {
 			if ctx.Err() != nil {
-				return time.Time{}, ctx.Err()
+				return time.Time{}, nil, ctx.Err()
 			}
 			logger.Debug().Err(err).Msg("could not verify whether archived broadcast is still live")
 		} else if stream != nil && stream.ID == dbItems.Video.ExtStreamID {
 			logger.Debug().Msg("archived broadcast is still live; anchoring chat to capture start time")
-			return persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+			start, err := persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+			return start, platformVod, err
 		}
 	}
 
-	platformVod := pickStreamVod(platformVideos, dbItems.Video.ExtStreamID)
 	// The archive VOD appears on the platform several minutes after the
 	// broadcast ends (UpdateStreamVideoId is scheduled 10 min later), hence
 	// the poll budget.
@@ -402,7 +509,7 @@ func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database
 			select {
 			case <-ctx.Done():
 				logger.Debug().Msg("giving up resolving live archive video start time; context cancelled")
-				return reference, nil
+				return reference, platformVod, nil
 			case <-time.After(pollInterval):
 			}
 
@@ -410,7 +517,7 @@ func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database
 			if err != nil {
 				if ctx.Err() != nil {
 					logger.Debug().Msg("giving up resolving live archive video start time; context cancelled")
-					return reference, nil
+					return reference, platformVod, nil
 				}
 				// Transient API failures retry on the next poll tick.
 				if !warnedFetchError {
@@ -429,7 +536,8 @@ func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database
 
 	if platformVod == nil {
 		logger.Debug().Msg("platform VOD not found for live archive; anchoring chat to capture start time")
-		return persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		start, err := persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		return start, nil, err
 	}
 
 	// Twitch archive VOD created_at is the broadcast start time; the stream
@@ -446,14 +554,16 @@ func resolveLiveChatVideoStartTime(ctx context.Context, store *database.Database
 			Time("stream_end", streamEnd).
 			Int("video_duration_sec", videoDurationSec).
 			Msg("stream end does not bound the captured video; anchoring chat to capture start time")
-		return persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		start, err := persistLiveChatVideoStartTime(ctx, store, dbItems, reference)
+		return start, platformVod, err
 	}
 
 	logger.Info().
 		Time("video_start_at", anchor).
 		Dur("capture_latency", reference.Sub(anchor)).
 		Msg("resolved live archive video start time from platform VOD")
-	return persistLiveChatVideoStartTime(ctx, store, dbItems, anchor)
+	start, err := persistLiveChatVideoStartTime(ctx, store, dbItems, anchor)
+	return start, platformVod, err
 }
 
 // persistLiveChatVideoStartTime records the chat/video anchor on the video so

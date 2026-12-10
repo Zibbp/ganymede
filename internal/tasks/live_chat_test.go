@@ -12,6 +12,7 @@ import (
 	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/platform"
+	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/tests/pgtest"
 )
 
@@ -77,6 +78,126 @@ func TestPickStreamVod(t *testing.T) {
 	}
 }
 
+func TestSelectLiveChatVideoReference(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		videos      []platform.VideoInfo
+		extID       string
+		extStreamID string
+		wantID      string
+		wantMatch   bool
+	}{
+		{
+			name:        "matches the archived broadcast by stream id",
+			videos:      []platform.VideoInfo{{ID: "newer", StreamID: "other"}, {ID: "current", StreamID: "broadcast"}},
+			extID:       "broadcast",
+			extStreamID: "broadcast",
+			wantID:      "current",
+			wantMatch:   true,
+		},
+		{
+			name:        "prefers an already linked vod id",
+			videos:      []platform.VideoInfo{{ID: "newer", StreamID: "other"}, {ID: "v5", StreamID: "broadcast"}},
+			extID:       "v5",
+			extStreamID: "broadcast",
+			wantID:      "v5",
+			wantMatch:   true,
+		},
+		{
+			name:        "does not treat the stream id in ext id as a vod id",
+			videos:      []platform.VideoInfo{{ID: "broadcast", StreamID: "other"}, {ID: "v5", StreamID: "broadcast"}},
+			extID:       "broadcast",
+			extStreamID: "broadcast",
+			wantID:      "v5",
+			wantMatch:   true,
+		},
+		{
+			name:        "falls back to the newest video when the vod is not published",
+			videos:      []platform.VideoInfo{{ID: "previous", StreamID: "older"}},
+			extID:       "broadcast",
+			extStreamID: "broadcast",
+			wantID:      "previous",
+		},
+		{
+			name:        "uses the hard-coded fallback when the channel has no videos",
+			extID:       "broadcast",
+			extStreamID: "broadcast",
+			wantID:      "132195945",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			gotID, matched := selectLiveChatVideoReference(tt.videos, tt.extID, tt.extStreamID)
+			require.Equal(t, tt.wantID, gotID)
+			if tt.wantMatch {
+				require.NotNil(t, matched)
+			} else {
+				require.Nil(t, matched)
+			}
+		})
+	}
+}
+
+func TestNormalizeLiveChatChapters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("moves watcher-closed offsets forward", func(t *testing.T) {
+		t.Parallel()
+
+		got := normalizeLiveChatChapters([]*ent.Chapter{
+			{Type: "game_change", Title: "A", Start: 0, End: 60},
+			{Type: "game_change", Title: "B", Start: 60, End: 120},
+			{Type: "game_change", Title: "C", Start: 120, End: 0},
+		}, 5, 600)
+		require.Equal(t, []utils.TwitchChatVideoChapter{
+			{Type: "game_change", Title: "A", StartSeconds: 5, EndSeconds: 65},
+			{Type: "game_change", Title: "B", StartSeconds: 65, EndSeconds: 125},
+			{Type: "game_change", Title: "C", StartSeconds: 125},
+		}, got)
+	})
+
+	t.Run("clamps starts and drops chapters before the recording", func(t *testing.T) {
+		t.Parallel()
+
+		got := normalizeLiveChatChapters([]*ent.Chapter{
+			{Type: "game_change", Title: "before", Start: 0, End: 5},
+			{Type: "game_change", Title: "open", Start: 5, End: 0},
+		}, -10, 600)
+		require.Equal(t, []utils.TwitchChatVideoChapter{
+			{Type: "game_change", Title: "open"},
+		}, got)
+	})
+
+	t.Run("keeps watcher-closed chapters meeting at the shifted boundary", func(t *testing.T) {
+		t.Parallel()
+
+		got := normalizeLiveChatChapters([]*ent.Chapter{
+			{Type: "game_change", Title: "A", Start: 0, End: 600},
+			{Type: "game_change", Title: "B", Start: 600, End: 0},
+		}, -10, 600)
+		require.Equal(t, []utils.TwitchChatVideoChapter{
+			{Type: "game_change", Title: "A", EndSeconds: 590},
+			{Type: "game_change", Title: "B", StartSeconds: 590},
+		}, got)
+	})
+
+	t.Run("leaves a media-finalized endpoint on the recording timeline", func(t *testing.T) {
+		t.Parallel()
+
+		got := normalizeLiveChatChapters([]*ent.Chapter{
+			{Type: "game_change", Title: "finalized", Start: 590, End: 600},
+		}, -10, 600)
+		require.Equal(t, []utils.TwitchChatVideoChapter{
+			{Type: "game_change", Title: "finalized", StartSeconds: 580, EndSeconds: 600},
+		}, got)
+	})
+}
+
 type liveChatAnchorPlatform struct {
 	platform.Platform
 	liveStream    *platform.LiveStreamInfo
@@ -114,12 +235,13 @@ func TestResolveLiveChatVideoStartTime(t *testing.T) {
 		liveErr    error
 		videos     []platform.VideoInfo
 		want       time.Time
+		wantVodID  string
 	}{
 		{name: "stopped capture of ongoing broadcast without VOD", liveStream: &platform.LiveStreamInfo{ID: "broadcast"}, want: reference},
-		{name: "ongoing broadcast has only a partial VOD", liveStream: &platform.LiveStreamInfo{ID: "broadcast"}, videos: published, want: reference},
-		{name: "ended broadcast", videos: published, want: reference.Add(-5 * time.Second)},
-		{name: "channel started another broadcast", liveStream: &platform.LiveStreamInfo{ID: "new-broadcast"}, videos: published, want: reference.Add(-5 * time.Second)},
-		{name: "live lookup unavailable", liveErr: errors.New("platform unavailable"), videos: published, want: reference.Add(-5 * time.Second)},
+		{name: "ongoing broadcast has only a partial VOD", liveStream: &platform.LiveStreamInfo{ID: "broadcast"}, videos: published, want: reference, wantVodID: "vod"},
+		{name: "ended broadcast", videos: published, want: reference.Add(-5 * time.Second), wantVodID: "vod"},
+		{name: "channel started another broadcast", liveStream: &platform.LiveStreamInfo{ID: "new-broadcast"}, videos: published, want: reference.Add(-5 * time.Second), wantVodID: "vod"},
+		{name: "live lookup unavailable", liveErr: errors.New("platform unavailable"), videos: published, want: reference.Add(-5 * time.Second), wantVodID: "vod"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			video := client.Vod.Create().SetChannel(channel).SetExtID("capture").SetExtStreamID("broadcast").
@@ -129,10 +251,16 @@ func TestResolveLiveChatVideoStartTime(t *testing.T) {
 			provider := &liveChatAnchorPlatform{liveStream: tc.liveStream, liveErr: tc.liveErr}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			got, err := resolveLiveChatVideoStartTime(ctx, store, provider, items, tc.videos, 60)
+			got, gotVod, err := resolveLiveChatVideoStartTime(ctx, store, provider, items, tc.videos, 60)
 			require.NoError(t, err)
 			require.NoError(t, ctx.Err(), "chat conversion must not wait for a broadcast that is still live")
 			require.True(t, tc.want.Equal(got), "got %s, want %s", got, tc.want)
+			if tc.wantVodID == "" {
+				require.Nil(t, gotVod)
+			} else {
+				require.NotNil(t, gotVod)
+				require.Equal(t, tc.wantVodID, gotVod.ID)
+			}
 			require.Equal(t, 1, provider.liveCalls)
 			require.Equal(t, channel.Name, provider.requestedName)
 			require.Zero(t, provider.videoCalls)

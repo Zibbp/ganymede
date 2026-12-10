@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -556,7 +557,44 @@ type finalChatUserNoticeParams struct {
 	Params    map[string]string `json:"params,omitempty"`
 }
 
+// TwitchChatVideoChapter is one chapter on the recording's timeline.
+type TwitchChatVideoChapter struct {
+	Type         string
+	Title        string
+	StartSeconds int
+	EndSeconds   int
+}
+
+// TwitchChatVideoMetadata identifies the archive and carries the values that
+// should replace metadata TwitchDownloader copied from a reference VOD.
+type TwitchChatVideoMetadata struct {
+	// ID is the archive's own external ID: the published VOD when known,
+	// otherwise the broadcast/stream ID.
+	ID            string
+	Title         string
+	CreatedAt     time.Time
+	LengthSeconds int
+	Chapters      []TwitchChatVideoChapter
+	// ChapterOffsetSeconds is the matched VOD's start relative to video second
+	// 0. It rebases platform chapters when the capture started mid-broadcast.
+	ChapterOffsetSeconds float64
+	// MatchedVOD is true when the reference VOD belongs to the archived
+	// broadcast rather than an older fallback used only for enrichment.
+	MatchedVOD bool
+}
+
+// EnrichTwitchChatMetadataFromLiveChat applies comment metadata (bits, replies,
+// notices) that live IRC captured but TwitchDownloader may not preserve.
 func EnrichTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string) error {
+	return FinalizeTwitchChatMetadataFromLiveChat(liveChatPath, chatPath, nil)
+}
+
+// FinalizeTwitchChatMetadataFromLiveChat applies live IRC comment metadata and
+// replaces the video block with this archive's authoritative metadata.
+// TwitchDownloader chatupdate fills video metadata from the reference VOD,
+// which may be an older stream or a fixed fallback used only to resolve emotes
+// and badges.
+func FinalizeTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string, videoMetadata *TwitchChatVideoMetadata) error {
 	liveComments, err := OpenLiveChatFile(liveChatPath)
 	if err != nil {
 		return err
@@ -588,7 +626,7 @@ func EnrichTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string) 
 		metadataByID[liveComment.MessageID] = metadata
 	}
 
-	if len(metadataByID) == 0 {
+	if len(metadataByID) == 0 && videoMetadata == nil {
 		return nil
 	}
 
@@ -602,8 +640,8 @@ func EnrichTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string) 
 		return fmt.Errorf("failed to unmarshal chat file for metadata enrichment: %w", err)
 	}
 
-	rawComments, ok := chatData["comments"].([]interface{})
-	if !ok {
+	rawComments, commentsOK := chatData["comments"].([]interface{})
+	if len(metadataByID) > 0 && !commentsOK {
 		return fmt.Errorf("failed to enrich chat metadata: comments field missing or invalid")
 	}
 
@@ -654,6 +692,10 @@ func EnrichTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string) 
 		enrichedCount++
 	}
 
+	if videoMetadata != nil {
+		applyTwitchChatVideoMetadata(chatData, *videoMetadata)
+	}
+
 	output, err := json.Marshal(chatData)
 	if err != nil {
 		return fmt.Errorf("failed to marshal enriched chat metadata: %w", err)
@@ -666,9 +708,153 @@ func EnrichTwitchChatMetadataFromLiveChat(liveChatPath string, chatPath string) 
 		Str("live_chat_file", liveChatPath).
 		Str("chat_file", chatPath).
 		Int("enriched_comments", enrichedCount).
+		Bool("video_metadata", videoMetadata != nil).
 		Msg("enriched Twitch chat metadata")
 
 	return nil
+}
+
+// applyTwitchChatVideoMetadata replaces the video fields TwitchDownloader
+// derived from its reference VOD with the archive's own values.
+func applyTwitchChatVideoMetadata(chatData map[string]interface{}, metadata TwitchChatVideoMetadata) {
+	video, ok := chatData["video"].(map[string]interface{})
+	if !ok {
+		video = make(map[string]interface{})
+		chatData["video"] = video
+	}
+
+	video["id"] = metadata.ID
+	video["title"] = metadata.Title
+	if metadata.CreatedAt.IsZero() {
+		delete(video, "created_at")
+	} else {
+		video["created_at"] = metadata.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if metadata.LengthSeconds > 0 {
+		video["length"] = metadata.LengthSeconds
+	} else {
+		video["length"] = -1
+	}
+	// Older TDL clients re-derive length from this deprecated field.
+	delete(video, "duration")
+
+	if len(metadata.Chapters) > 0 {
+		// Ganymede tracks chapter changes on the recording's own timeline.
+		video["chapters"] = twitchChatChapters(metadata.Chapters, metadata.LengthSeconds)
+	} else if metadata.MatchedVOD {
+		// Platform chapters are relative to the VOD start, which may precede
+		// video second 0 when the capture started mid-broadcast.
+		rebaseTwitchChatChapters(video, metadata.ChapterOffsetSeconds, metadata.LengthSeconds)
+	} else {
+		video["chapters"] = []interface{}{}
+	}
+	if !metadata.MatchedVOD {
+		// No VOD for this broadcast: do not keep title/game/chapters/view count
+		// from the unrelated VOD TwitchDownloader used for enrichment.
+		video["description"] = ""
+		video["game"] = ""
+		video["viewCount"] = 0
+	}
+}
+
+// rebaseTwitchChatChapters shifts TwitchDownloader's VOD-relative chapters to
+// the recording timeline and drops or clips chapters outside the recording.
+func rebaseTwitchChatChapters(video map[string]interface{}, offsetSeconds float64, videoLengthSeconds int) {
+	chapters, ok := video["chapters"].([]interface{})
+	if !ok {
+		return
+	}
+
+	result := make([]interface{}, 0, len(chapters))
+	for _, rawChapter := range chapters {
+		chapter, ok := rawChapter.(map[string]interface{})
+		if !ok {
+			continue
+		}
+
+		startMilliseconds, startOK := chapter["startMilliseconds"].(float64)
+		lengthMilliseconds, lengthOK := chapter["lengthMilliseconds"].(float64)
+		if !startOK || !lengthOK {
+			continue
+		}
+
+		start := startMilliseconds/1000 - offsetSeconds
+		end := start + lengthMilliseconds/1000
+		if end <= 0 {
+			continue
+		}
+		if start < 0 {
+			start = 0
+		}
+		if videoLengthSeconds > 0 {
+			if start >= float64(videoLengthSeconds) {
+				continue
+			}
+			if end > float64(videoLengthSeconds) {
+				end = float64(videoLengthSeconds)
+			}
+		}
+		if end < start {
+			end = start
+		}
+
+		chapter["startMilliseconds"] = int(math.Round(start * 1000))
+		chapter["lengthMilliseconds"] = int(math.Round((end - start) * 1000))
+		result = append(result, chapter)
+	}
+
+	video["chapters"] = result
+}
+
+func twitchChatChapters(chapters []TwitchChatVideoChapter, videoLengthSeconds int) []interface{} {
+	result := make([]interface{}, 0, len(chapters))
+	for _, chapter := range chapters {
+		title := chapter.Title
+		if title == "" {
+			title = chapter.Type
+		}
+
+		start := chapter.StartSeconds
+		if start < 0 {
+			start = 0
+		}
+		if videoLengthSeconds > 0 && start >= videoLengthSeconds {
+			continue
+		}
+
+		end := chapter.EndSeconds
+		if end <= 0 {
+			// Open-ended live chapter: close it at the recording duration.
+			if videoLengthSeconds > start {
+				end = videoLengthSeconds
+			} else {
+				end = start
+			}
+		} else if end < start {
+			end = start
+		}
+		if videoLengthSeconds > 0 && end > videoLengthSeconds {
+			end = videoLengthSeconds
+		}
+		if end < start {
+			end = start
+		}
+
+		lengthMilliseconds := (end - start) * 1000
+		result = append(result, map[string]interface{}{
+			"id":                 "",
+			"startMilliseconds":  start * 1000,
+			"lengthMilliseconds": lengthMilliseconds,
+			"type":               chapter.Type,
+			"description":        title,
+			"subDescription":     "",
+			"thumbnailUrl":       "",
+			"gameId":             "",
+			"gameDisplayName":    title,
+			"gameBoxArtUrl":      "",
+		})
+	}
+	return result
 }
 
 func liveCommentReplyToChatReply(reply *LiveCommentReply) *ChatReply {

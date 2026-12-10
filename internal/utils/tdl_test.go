@@ -436,6 +436,331 @@ func TestConvertLiveCommentToTDLCommentSkipsOverlappingEmoteFragments(t *testing
 	}
 }
 
+func TestFinalizeTwitchChatMetadataReplacesForeignVideoMetadata(t *testing.T) {
+	tmpDir := t.TempDir()
+	liveChatPath := filepath.Join(tmpDir, "live-chat.json")
+	chatPath := filepath.Join(tmpDir, "chat.json")
+	chatStart := time.Unix(1_700_000_000, 0).UTC()
+
+	liveInput, err := json.Marshal([]LiveComment{{
+		Message:   "hello chat",
+		MessageID: "message-id",
+		Timestamp: chatStart.UnixMicro(),
+	}})
+	if err != nil {
+		t.Fatalf("failed to marshal live comments: %v", err)
+	}
+	if err := os.WriteFile(liveChatPath, liveInput, 0o644); err != nil {
+		t.Fatalf("failed to write live chat: %v", err)
+	}
+
+	chatInput := []byte(`{
+		"streamer":{"name":"channel","id":123},
+		"video":{
+			"id":"older-vod",
+			"title":"Older stream",
+			"description":"older description",
+			"created_at":"2020-01-01T00:00:00Z",
+			"start":0,
+			"end":100,
+			"length":999,
+			"viewCount":42,
+			"game":"Older Game",
+			"chapters":[{"id":"old-chapter","startMilliseconds":0,"lengthMilliseconds":100000,"type":"game_change","description":"Older Game"}]
+		},
+		"comments":[{"_id":"message-id","message":{"body":"hello chat"}}],
+		"embeddedData":{"kept":true}
+	}`)
+	if err := os.WriteFile(chatPath, chatInput, 0o644); err != nil {
+		t.Fatalf("failed to write chat: %v", err)
+	}
+
+	videoStart := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	if err := FinalizeTwitchChatMetadataFromLiveChat(liveChatPath, chatPath, &TwitchChatVideoMetadata{
+		ID:            "broadcast-id",
+		Title:         "Archived stream",
+		CreatedAt:     videoStart,
+		LengthSeconds: 120,
+		MatchedVOD:    false,
+	}); err != nil {
+		t.Fatalf("FinalizeTwitchChatMetadataFromLiveChat returned error: %v", err)
+	}
+
+	output, err := os.ReadFile(chatPath)
+	if err != nil {
+		t.Fatalf("failed to read finalized chat: %v", err)
+	}
+	var chat struct {
+		Video struct {
+			ID          string                   `json:"id"`
+			Title       string                   `json:"title"`
+			Description string                   `json:"description"`
+			CreatedAt   string                   `json:"created_at"`
+			Length      float64                  `json:"length"`
+			ViewCount   int                      `json:"viewCount"`
+			Game        string                   `json:"game"`
+			Chapters    []map[string]interface{} `json:"chapters"`
+		} `json:"video"`
+		Comments     []map[string]interface{} `json:"comments"`
+		EmbeddedData map[string]bool          `json:"embeddedData"`
+	}
+	if err := json.Unmarshal(output, &chat); err != nil {
+		t.Fatalf("failed to unmarshal finalized chat: %v", err)
+	}
+
+	if chat.Video.ID != "broadcast-id" {
+		t.Fatalf("expected archive id, got %q", chat.Video.ID)
+	}
+	if chat.Video.Title != "Archived stream" {
+		t.Fatalf("expected archive title, got %q", chat.Video.Title)
+	}
+	if chat.Video.CreatedAt != videoStart.Format(time.RFC3339) {
+		t.Fatalf("expected capture start %q, got %q", videoStart.Format(time.RFC3339), chat.Video.CreatedAt)
+	}
+	if chat.Video.Length != 120 {
+		t.Fatalf("expected archive length 120, got %v", chat.Video.Length)
+	}
+	if len(chat.Video.Chapters) != 0 {
+		t.Fatalf("expected foreign chapters to be removed, got %#v", chat.Video.Chapters)
+	}
+	if chat.Video.Description != "" || chat.Video.Game != "" || chat.Video.ViewCount != 0 {
+		t.Fatalf("expected foreign platform metadata to be cleared, got %#v", chat.Video)
+	}
+	if !chat.EmbeddedData["kept"] {
+		t.Fatal("expected unrelated fields to be preserved")
+	}
+	if len(chat.Comments) != 1 {
+		t.Fatalf("expected comments to be preserved, got %d", len(chat.Comments))
+	}
+}
+
+func TestFinalizeTwitchChatMetadataKeepsMatchedVODChapters(t *testing.T) {
+	tmpDir := t.TempDir()
+	liveChatPath := filepath.Join(tmpDir, "live-chat.json")
+	chatPath := filepath.Join(tmpDir, "chat.json")
+	chatStart := time.Unix(1_700_000_000, 0).UTC()
+
+	liveInput, err := json.Marshal([]LiveComment{{
+		Message:   "hello chat",
+		MessageID: "message-id",
+		Timestamp: chatStart.UnixMicro(),
+	}})
+	if err != nil {
+		t.Fatalf("failed to marshal live comments: %v", err)
+	}
+	if err := os.WriteFile(liveChatPath, liveInput, 0o644); err != nil {
+		t.Fatalf("failed to write live chat: %v", err)
+	}
+
+	chatInput := []byte(`{
+		"streamer":{"name":"channel","id":123},
+		"video":{
+			"id":"current-vod",
+			"title":"Current stream",
+			"created_at":"2026-12-10T17:00:00Z",
+			"start":0,
+			"end":120,
+			"length":3600,
+			"viewCount":9,
+			"game":"Current Game",
+			"chapters":[{"id":"current-chapter","startMilliseconds":0,"lengthMilliseconds":120000,"type":"game_change","description":"Current Game"}]
+		},
+		"comments":[{"_id":"message-id","message":{"body":"hello chat"}}]
+	}`)
+	if err := os.WriteFile(chatPath, chatInput, 0o644); err != nil {
+		t.Fatalf("failed to write chat: %v", err)
+	}
+
+	videoStart := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	if err := FinalizeTwitchChatMetadataFromLiveChat(liveChatPath, chatPath, &TwitchChatVideoMetadata{
+		ID:            "current-vod",
+		Title:         "Archived stream",
+		CreatedAt:     videoStart,
+		LengthSeconds: 120,
+		MatchedVOD:    true,
+	}); err != nil {
+		t.Fatalf("FinalizeTwitchChatMetadataFromLiveChat returned error: %v", err)
+	}
+
+	output, err := os.ReadFile(chatPath)
+	if err != nil {
+		t.Fatalf("failed to read finalized chat: %v", err)
+	}
+	var chat struct {
+		Video struct {
+			ID        string                   `json:"id"`
+			Title     string                   `json:"title"`
+			CreatedAt string                   `json:"created_at"`
+			Length    float64                  `json:"length"`
+			ViewCount int                      `json:"viewCount"`
+			Game      string                   `json:"game"`
+			Chapters  []map[string]interface{} `json:"chapters"`
+		} `json:"video"`
+	}
+	if err := json.Unmarshal(output, &chat); err != nil {
+		t.Fatalf("failed to unmarshal finalized chat: %v", err)
+	}
+
+	if chat.Video.ID != "current-vod" {
+		t.Fatalf("expected current VOD id, got %q", chat.Video.ID)
+	}
+	if chat.Video.CreatedAt != videoStart.Format(time.RFC3339) || chat.Video.Length != 120 {
+		t.Fatalf("expected capture-anchored metadata, got %#v", chat.Video)
+	}
+	if len(chat.Video.Chapters) != 1 || chat.Video.Chapters[0]["id"] != "current-chapter" {
+		t.Fatalf("expected matched VOD chapters to be kept, got %#v", chat.Video.Chapters)
+	}
+	if chat.Video.Game != "Current Game" || chat.Video.ViewCount != 9 {
+		t.Fatalf("expected matched VOD platform metadata to be kept, got %#v", chat.Video)
+	}
+}
+
+func TestFinalizeTwitchChatMetadataRebasesMatchedVODChapters(t *testing.T) {
+	tmpDir := t.TempDir()
+	liveChatPath := filepath.Join(tmpDir, "live-chat.json")
+	chatPath := filepath.Join(tmpDir, "chat.json")
+	chatStart := time.Unix(1_700_000_000, 0).UTC()
+
+	liveInput, err := json.Marshal([]LiveComment{{
+		Message:   "hello chat",
+		MessageID: "message-id",
+		Timestamp: chatStart.UnixMicro(),
+	}})
+	if err != nil {
+		t.Fatalf("failed to marshal live comments: %v", err)
+	}
+	if err := os.WriteFile(liveChatPath, liveInput, 0o644); err != nil {
+		t.Fatalf("failed to write live chat: %v", err)
+	}
+
+	chatInput := []byte(`{
+		"streamer":{"name":"channel","id":123},
+		"video":{
+			"id":"current-vod",
+			"start":0,
+			"end":1200,
+			"length":7200,
+			"chapters":[
+				{"id":"a","startMilliseconds":2940000,"lengthMilliseconds":180000,"type":"game_change","description":"Before"},
+				{"id":"b","startMilliseconds":3000000,"lengthMilliseconds":1800000,"type":"game_change","description":"Long"},
+				{"id":"c","startMilliseconds":4200000,"lengthMilliseconds":600000,"type":"game_change","description":"After"}
+			]
+		},
+		"comments":[{"_id":"message-id","message":{"body":"hello chat"}}]
+	}`)
+	if err := os.WriteFile(chatPath, chatInput, 0o644); err != nil {
+		t.Fatalf("failed to write chat: %v", err)
+	}
+
+	if err := FinalizeTwitchChatMetadataFromLiveChat(liveChatPath, chatPath, &TwitchChatVideoMetadata{
+		ID:                   "current-vod",
+		Title:                "Archived stream",
+		CreatedAt:            chatStart,
+		LengthSeconds:        1200,
+		MatchedVOD:           true,
+		ChapterOffsetSeconds: 3000,
+	}); err != nil {
+		t.Fatalf("FinalizeTwitchChatMetadataFromLiveChat returned error: %v", err)
+	}
+
+	output, err := os.ReadFile(chatPath)
+	if err != nil {
+		t.Fatalf("failed to read finalized chat: %v", err)
+	}
+	var chat struct {
+		Video struct {
+			Chapters []struct {
+				StartMilliseconds  int    `json:"startMilliseconds"`
+				LengthMilliseconds int    `json:"lengthMilliseconds"`
+				Description        string `json:"description"`
+			} `json:"chapters"`
+		} `json:"video"`
+	}
+	if err := json.Unmarshal(output, &chat); err != nil {
+		t.Fatalf("failed to unmarshal finalized chat: %v", err)
+	}
+
+	if len(chat.Video.Chapters) != 2 {
+		t.Fatalf("expected in-range chapters only, got %#v", chat.Video.Chapters)
+	}
+	first := chat.Video.Chapters[0]
+	if first.StartMilliseconds != 0 || first.LengthMilliseconds != 120000 || first.Description != "Before" {
+		t.Fatalf("expected chapter straddling the recording start to be clipped, got %#v", first)
+	}
+	second := chat.Video.Chapters[1]
+	if second.StartMilliseconds != 0 || second.LengthMilliseconds != 1200000 || second.Description != "Long" {
+		t.Fatalf("expected chapter end to be clipped to the recording, got %#v", second)
+	}
+}
+
+func TestFinalizeTwitchChatMetadataUsesArchiveChapters(t *testing.T) {
+	tmpDir := t.TempDir()
+	liveChatPath := filepath.Join(tmpDir, "live-chat.json")
+	chatPath := filepath.Join(tmpDir, "chat.json")
+	chatStart := time.Unix(1_700_000_000, 0).UTC()
+
+	liveInput, err := json.Marshal([]LiveComment{{
+		Message:   "hello chat",
+		MessageID: "message-id",
+		Timestamp: chatStart.UnixMicro(),
+	}})
+	if err != nil {
+		t.Fatalf("failed to marshal live comments: %v", err)
+	}
+	if err := os.WriteFile(liveChatPath, liveInput, 0o644); err != nil {
+		t.Fatalf("failed to write live chat: %v", err)
+	}
+
+	if err := os.WriteFile(chatPath, []byte(`{"streamer":{"name":"channel","id":123},"video":{"id":"current-vod","start":0,"end":120},"comments":[{"_id":"message-id","message":{"body":"hello chat"}}]}`), 0o644); err != nil {
+		t.Fatalf("failed to write chat: %v", err)
+	}
+
+	if err := FinalizeTwitchChatMetadataFromLiveChat(liveChatPath, chatPath, &TwitchChatVideoMetadata{
+		ID:            "fallback-vod",
+		Title:         "Archived stream",
+		CreatedAt:     chatStart,
+		LengthSeconds: 120,
+		MatchedVOD:    false,
+		Chapters: []TwitchChatVideoChapter{
+			{Type: "game_change", Title: "Game A", StartSeconds: 0, EndSeconds: 300},
+			{Type: "game_change", Title: "Game B", StartSeconds: 30},
+		},
+	}); err != nil {
+		t.Fatalf("FinalizeTwitchChatMetadataFromLiveChat returned error: %v", err)
+	}
+
+	output, err := os.ReadFile(chatPath)
+	if err != nil {
+		t.Fatalf("failed to read finalized chat: %v", err)
+	}
+	var chat struct {
+		Video struct {
+			Chapters []struct {
+				StartMilliseconds  int    `json:"startMilliseconds"`
+				LengthMilliseconds int    `json:"lengthMilliseconds"`
+				Type               string `json:"type"`
+				Description        string `json:"description"`
+				GameDisplayName    string `json:"gameDisplayName"`
+			} `json:"chapters"`
+		} `json:"video"`
+	}
+	if err := json.Unmarshal(output, &chat); err != nil {
+		t.Fatalf("failed to unmarshal finalized chat: %v", err)
+	}
+
+	if len(chat.Video.Chapters) != 2 {
+		t.Fatalf("expected two archive chapters, got %#v", chat.Video.Chapters)
+	}
+	first := chat.Video.Chapters[0]
+	if first.StartMilliseconds != 0 || first.LengthMilliseconds != 120000 || first.Description != "Game A" || first.GameDisplayName != "Game A" {
+		t.Fatalf("unexpected first chapter: %#v", first)
+	}
+	second := chat.Video.Chapters[1]
+	if second.StartMilliseconds != 30000 || second.LengthMilliseconds != 90000 || second.Description != "Game B" {
+		t.Fatalf("expected open chapter clamped to video length, got %#v", second)
+	}
+}
+
 func TestEnrichTwitchChatMetadataFromLiveChat(t *testing.T) {
 	tmpDir := t.TempDir()
 	liveChatPath := filepath.Join(tmpDir, "live-chat.json")
