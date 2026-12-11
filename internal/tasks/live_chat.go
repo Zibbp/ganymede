@@ -248,6 +248,27 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 
 	// run TwitchDownloader "chatupdate" to embed emotes and badges
 	err = exec.UpdateTwitchChat(ctx, dbItems.Video)
+	if err != nil && ctx.Err() == nil && previousVideoID != fallbackLiveChatVideoID {
+		// TwitchDownloaderCLI aborts on some reference VODs (e.g. it
+		// dereferences a null GQL description in UpdateVideoInfo). Emotes
+		// and badges key off the streamer, not the reference VOD, and
+		// Finalize rewrites the video block below, so retry enrichment
+		// against the fixed fallback VOD. Its chapters are foreign, so the
+		// archive no longer counts as matched for finalization.
+		log.Warn().Err(err).
+			Str("queue_id", dbItems.Queue.ID.String()).
+			Str("video_id", dbItems.Video.ID.String()).
+			Str("reference_video_id", previousVideoID).
+			Str("fallback_video_id", fallbackLiveChatVideoID).
+			Msg("chatupdate failed; retrying with fallback reference VOD")
+		if convErr := utils.ConvertTwitchLiveChatToTDLChat(dbItems.Video.TmpLiveChatDownloadPath, dbItems.Video.TmpLiveChatConvertPath, dbItems.Channel.Name, dbItems.Video.ID.String(), dbItems.Video.ExtID, channelIdInt, videoStartTime, fallbackLiveChatVideoID, videoDurationSec); convErr != nil {
+			return convErr
+		}
+		err = exec.UpdateTwitchChat(ctx, dbItems.Video)
+		if err == nil {
+			matchedVideo = nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -319,8 +340,12 @@ func selectLiveChatVideoReference(videos []platform.VideoInfo, extID, extStreamI
 		return videos[0].ID, nil
 	}
 
-	return "132195945", nil
+	return fallbackLiveChatVideoID, nil
 }
+
+// fallbackLiveChatVideoID is a long-lived VOD used only to resolve channel
+// emotes/badges when no suitable reference VOD exists.
+const fallbackLiveChatVideoID = "132195945"
 
 // resolveLiveChatVideoDurationSec returns the finalized duration for chat
 // truncation. Zero means proceed without a cutoff; trimming never fails.
