@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/rs/zerolog/log"
-	"github.com/zibbp/ganymede/ent"
-	entChapter "github.com/zibbp/ganymede/ent/chapter"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/platform"
@@ -244,16 +241,6 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 		chapterOffsetSeconds = videoStartTime.Sub(matchedVideo.CreatedAt).Seconds()
 	}
 
-	chapters, err := dbItems.Video.QueryChapters().Order(ent.Asc(entChapter.FieldStart)).All(ctx)
-	if err != nil {
-		return err
-	}
-	chapterOriginOffset := 0.0
-	if !dbItems.Video.CreatedAt.IsZero() && !videoStartTime.IsZero() {
-		chapterOriginOffset = dbItems.Video.CreatedAt.Sub(videoStartTime).Seconds()
-	}
-	chatChapters := normalizeLiveChatChapters(chapters, chapterOriginOffset, videoDurationSec)
-
 	err = utils.ConvertTwitchLiveChatToTDLChat(dbItems.Video.TmpLiveChatDownloadPath, dbItems.Video.TmpLiveChatConvertPath, dbItems.Channel.Name, dbItems.Video.ID.String(), dbItems.Video.ExtID, channelIdInt, videoStartTime, string(previousVideoID), videoDurationSec)
 	if err != nil {
 		return err
@@ -273,7 +260,6 @@ func (w ConvertLiveChatWorker) Work(ctx context.Context, job *river.Job[ConvertL
 		Title:                dbItems.Video.Title,
 		CreatedAt:            videoStartTime,
 		LengthSeconds:        videoDurationSec,
-		Chapters:             chatChapters,
 		ChapterOffsetSeconds: chapterOffsetSeconds,
 		MatchedVOD:           matchedVideo != nil,
 	}); err != nil {
@@ -334,58 +320,6 @@ func selectLiveChatVideoReference(videos []platform.VideoInfo, extID, extStreamI
 	}
 
 	return "132195945", nil
-}
-
-// normalizeLiveChatChapters converts live chapter offsets from Vod.CreatedAt
-// (the origin used by the live chapter watcher) to videoStartTime, the finalized
-// recording anchor. Open-ended chapters keep their zero end sentinel, endpoints
-// already closed at the finalized duration are left alone, and chapters entirely
-// before the recording start are dropped.
-func normalizeLiveChatChapters(chapters []*ent.Chapter, originOffsetSeconds float64, videoDurationSeconds int) []utils.TwitchChatVideoChapter {
-	result := make([]utils.TwitchChatVideoChapter, 0, len(chapters))
-	for i, chapter := range chapters {
-		start := int(math.Round(float64(chapter.Start) + originOffsetSeconds))
-		if start < 0 {
-			start = 0
-		}
-
-		end := 0
-		if chapter.End != 0 {
-			end = chapter.End
-			if chapterEndClosedByWatcher(chapters, i, videoDurationSeconds) {
-				end = int(math.Round(float64(end) + originOffsetSeconds))
-			}
-			if end <= 0 {
-				continue
-			}
-			if end < start {
-				end = start
-			}
-		}
-
-		result = append(result, utils.TwitchChatVideoChapter{
-			Type:         chapter.Type,
-			Title:        chapter.Title,
-			StartSeconds: start,
-			EndSeconds:   end,
-		})
-	}
-	return result
-}
-
-// chapterEndClosedByWatcher reports whether chapter i's end is on the live
-// watcher's Vod.CreatedAt timeline rather than the finalized recording timeline.
-// The watcher closes a chapter at the same second the next chapter starts;
-// media post-processing only closes the final open chapter at the recording
-// duration.
-func chapterEndClosedByWatcher(chapters []*ent.Chapter, i int, videoDurationSeconds int) bool {
-	if chapters[i].End == 0 {
-		return false
-	}
-	if i+1 < len(chapters) {
-		return chapters[i+1].Start == chapters[i].End
-	}
-	return videoDurationSeconds <= 0 || chapters[i].End != videoDurationSeconds
 }
 
 // resolveLiveChatVideoDurationSec returns the finalized duration for chat

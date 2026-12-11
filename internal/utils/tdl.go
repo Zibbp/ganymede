@@ -557,14 +557,6 @@ type finalChatUserNoticeParams struct {
 	Params    map[string]string `json:"params,omitempty"`
 }
 
-// TwitchChatVideoChapter is one chapter on the recording's timeline.
-type TwitchChatVideoChapter struct {
-	Type         string
-	Title        string
-	StartSeconds int
-	EndSeconds   int
-}
-
 // TwitchChatVideoMetadata identifies the archive and carries the values that
 // should replace metadata TwitchDownloader copied from a reference VOD.
 type TwitchChatVideoMetadata struct {
@@ -574,7 +566,6 @@ type TwitchChatVideoMetadata struct {
 	Title         string
 	CreatedAt     time.Time
 	LengthSeconds int
-	Chapters      []TwitchChatVideoChapter
 	// ChapterOffsetSeconds is the matched VOD's start relative to video second
 	// 0. It rebases platform chapters when the capture started mid-broadcast.
 	ChapterOffsetSeconds float64
@@ -738,10 +729,7 @@ func applyTwitchChatVideoMetadata(chatData map[string]interface{}, metadata Twit
 	// Older TDL clients re-derive length from this deprecated field.
 	delete(video, "duration")
 
-	if len(metadata.Chapters) > 0 {
-		// Ganymede tracks chapter changes on the recording's own timeline.
-		video["chapters"] = twitchChatChapters(metadata.Chapters, metadata.LengthSeconds)
-	} else if metadata.MatchedVOD {
+	if metadata.MatchedVOD {
 		// Platform chapters are relative to the VOD start, which may precede
 		// video second 0 when the capture started mid-broadcast.
 		rebaseTwitchChatChapters(video, metadata.ChapterOffsetSeconds, metadata.LengthSeconds)
@@ -804,57 +792,6 @@ func rebaseTwitchChatChapters(video map[string]interface{}, offsetSeconds float6
 	}
 
 	video["chapters"] = result
-}
-
-func twitchChatChapters(chapters []TwitchChatVideoChapter, videoLengthSeconds int) []interface{} {
-	result := make([]interface{}, 0, len(chapters))
-	for _, chapter := range chapters {
-		title := chapter.Title
-		if title == "" {
-			title = chapter.Type
-		}
-
-		start := chapter.StartSeconds
-		if start < 0 {
-			start = 0
-		}
-		if videoLengthSeconds > 0 && start >= videoLengthSeconds {
-			continue
-		}
-
-		end := chapter.EndSeconds
-		if end <= 0 {
-			// Open-ended live chapter: close it at the recording duration.
-			if videoLengthSeconds > start {
-				end = videoLengthSeconds
-			} else {
-				end = start
-			}
-		} else if end < start {
-			end = start
-		}
-		if videoLengthSeconds > 0 && end > videoLengthSeconds {
-			end = videoLengthSeconds
-		}
-		if end < start {
-			end = start
-		}
-
-		lengthMilliseconds := (end - start) * 1000
-		result = append(result, map[string]interface{}{
-			"id":                 "",
-			"startMilliseconds":  start * 1000,
-			"lengthMilliseconds": lengthMilliseconds,
-			"type":               chapter.Type,
-			"description":        title,
-			"subDescription":     "",
-			"thumbnailUrl":       "",
-			"gameId":             "",
-			"gameDisplayName":    title,
-			"gameBoxArtUrl":      "",
-		})
-	}
-	return result
 }
 
 func liveCommentReplyToChatReply(reply *LiveCommentReply) *ChatReply {

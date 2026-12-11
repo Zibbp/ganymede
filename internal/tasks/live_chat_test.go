@@ -12,7 +12,6 @@ import (
 	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/platform"
-	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/tests/pgtest"
 )
 
@@ -141,61 +140,6 @@ func TestSelectLiveChatVideoReference(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestNormalizeLiveChatChapters(t *testing.T) {
-	t.Parallel()
-
-	t.Run("moves watcher-closed offsets forward", func(t *testing.T) {
-		t.Parallel()
-
-		got := normalizeLiveChatChapters([]*ent.Chapter{
-			{Type: "game_change", Title: "A", Start: 0, End: 60},
-			{Type: "game_change", Title: "B", Start: 60, End: 120},
-			{Type: "game_change", Title: "C", Start: 120, End: 0},
-		}, 5, 600)
-		require.Equal(t, []utils.TwitchChatVideoChapter{
-			{Type: "game_change", Title: "A", StartSeconds: 5, EndSeconds: 65},
-			{Type: "game_change", Title: "B", StartSeconds: 65, EndSeconds: 125},
-			{Type: "game_change", Title: "C", StartSeconds: 125},
-		}, got)
-	})
-
-	t.Run("clamps starts and drops chapters before the recording", func(t *testing.T) {
-		t.Parallel()
-
-		got := normalizeLiveChatChapters([]*ent.Chapter{
-			{Type: "game_change", Title: "before", Start: 0, End: 5},
-			{Type: "game_change", Title: "open", Start: 5, End: 0},
-		}, -10, 600)
-		require.Equal(t, []utils.TwitchChatVideoChapter{
-			{Type: "game_change", Title: "open"},
-		}, got)
-	})
-
-	t.Run("keeps watcher-closed chapters meeting at the shifted boundary", func(t *testing.T) {
-		t.Parallel()
-
-		got := normalizeLiveChatChapters([]*ent.Chapter{
-			{Type: "game_change", Title: "A", Start: 0, End: 600},
-			{Type: "game_change", Title: "B", Start: 600, End: 0},
-		}, -10, 600)
-		require.Equal(t, []utils.TwitchChatVideoChapter{
-			{Type: "game_change", Title: "A", EndSeconds: 590},
-			{Type: "game_change", Title: "B", StartSeconds: 590},
-		}, got)
-	})
-
-	t.Run("leaves a media-finalized endpoint on the recording timeline", func(t *testing.T) {
-		t.Parallel()
-
-		got := normalizeLiveChatChapters([]*ent.Chapter{
-			{Type: "game_change", Title: "finalized", Start: 590, End: 600},
-		}, -10, 600)
-		require.Equal(t, []utils.TwitchChatVideoChapter{
-			{Type: "game_change", Title: "finalized", StartSeconds: 580, EndSeconds: 600},
-		}, got)
-	})
 }
 
 type liveChatAnchorPlatform struct {
