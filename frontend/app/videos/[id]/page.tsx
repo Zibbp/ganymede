@@ -10,6 +10,7 @@ import VideoTitleBar from "@/app/components/videos/TitleBar";
 import ChatPlayer from "@/app/components/videos/ChatPlayer";
 import GanymedeLoadingText from "@/app/components/utils/GanymedeLoadingText";
 import useSettingsStore from "@/app/store/useSettingsStore";
+import useTheaterModeStore from "@/app/store/useTheaterModeStore";
 import { useFullscreenDocument, useMediaQuery } from "@mantine/hooks";
 import { env } from "next-runtime-env";
 import VideoLoginRequired from "@/app/components/videos/LoginRequired";
@@ -40,6 +41,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   const t = useTranslations("VideoPage");
 
   const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const setTheaterModeActive = useTheaterModeStore((state) => state.setActive);
   const hideChat = useSettingsStore((state) => state.hideChat);
   const showChatHistogram = useSettingsStore((state) => state.showChatHistogram);
   const chatOnLeft = useSettingsStore((state) => state.chatOnLeft);
@@ -70,6 +72,22 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
     }
     return false
   }
+
+  const isRecordingWithoutPreview =
+    !isPending && !isError && !!data &&
+    isArchiveActive(data.status) && !data.live_preview_available;
+  const canShowPlayer =
+    !isPending && !isError && !!data &&
+    !isLoginRequired() && !isRecordingWithoutPreview;
+  const theaterModeActive = videoTheaterMode && canShowPlayer;
+
+  useEffect(() => {
+    setTheaterModeActive(theaterModeActive);
+  }, [setTheaterModeActive, theaterModeActive]);
+
+  useEffect(() => {
+    return () => setTheaterModeActive(false);
+  }, [setTheaterModeActive]);
 
   if (isPending) {
     return <GanymedeLoadingText message={t('loading')} />
@@ -109,7 +127,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
           <div className={
             isMobile
               ? undefined
-              : (videoTheaterMode || fullscreen ? classes.videoPlayerTheaterMode : classes.videoPlayer)
+              : (theaterModeActive || fullscreen ? classes.videoPlayerTheaterMode : classes.videoPlayer)
           }>
             {isArchiveActive(data.status) && !data.live_preview_available ? (
               <RecordingNotice video={data} />
@@ -140,7 +158,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
               className={
                 isMobile
                   ? undefined
-                  : (videoTheaterMode || fullscreen ? classes.chatColumnTheaterMode : classes.chatColumn)
+                  : (theaterModeActive || fullscreen ? classes.chatColumnTheaterMode : classes.chatColumn)
               }
               style={isMobile ? { height: "100%" } : undefined}
             >
@@ -151,7 +169,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
       </Box>
 
       {/* Title bar */}
-      {!videoTheaterMode && (
+      {!theaterModeActive && (
         <VideoTitleBar
           video={data}
           onEditNotes={!isMobile ? openNotesPanel : undefined}

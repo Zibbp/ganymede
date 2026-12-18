@@ -79,6 +79,7 @@ const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "settings-storage",
+      skipHydration: true,
       partialize: (state) => ({
         videoLimit: state.videoLimit,
         adminItemsPerPage: state.adminItemsPerPage,
