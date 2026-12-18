@@ -40,7 +40,6 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   const t = useTranslations("VideoPage");
 
   const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
-  const setVideoTheaterMode = useSettingsStore((state) => state.setVideoTheaterMode);
   const hideChat = useSettingsStore((state) => state.hideChat);
   const showChatHistogram = useSettingsStore((state) => state.showChatHistogram);
   const chatOnLeft = useSettingsStore((state) => state.chatOnLeft);
@@ -61,11 +60,6 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   useEffect(() => {
     document.title = `${data?.title}`;
   }, [data?.title]);
-
-  // Theater mode is scoped to the video page; reset it when leaving.
-  useEffect(() => {
-    return () => setVideoTheaterMode(false);
-  }, [setVideoTheaterMode]);
 
   // check if login is required
   const isLoginRequired = () => {

@@ -10,6 +10,7 @@ import useSettingsStore from './store/useSettingsStore';
 import { useEffect } from 'react';
 import useAuthStore from './store/useAuthStore'
 import localFont from 'next/font/local'
+import { usePathname } from 'next/navigation'
 const localInterFont = localFont({
   src: "./Inter-Variable.ttf"
 })
@@ -76,7 +77,9 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const { fetchUser } = useAuthStore()
   const queryClient = getQueryClient()
 
+  const pathname = usePathname()
   const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const hideNavbar = videoTheaterMode && /^\/videos\/[^/]+\/?$/.test(pathname);
 
   // Attempt to authenticate user on initial page load
   useEffect(() => {
@@ -88,7 +91,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     <MantineProvider defaultColorScheme="dark" theme={theme}>
       <Notifications />
       <QueryClientProvider client={queryClient}>
-        {!videoTheaterMode && <Navbar />}
+        {!hideNavbar && <Navbar />}
         {children}
         <ReactQueryDevtools />
       </QueryClientProvider>

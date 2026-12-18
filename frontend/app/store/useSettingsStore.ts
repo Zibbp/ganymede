@@ -84,6 +84,7 @@ const useSettingsStore = create<SettingsState>()(
         adminItemsPerPage: state.adminItemsPerPage,
         chatPlaybackSmoothScroll: state.chatPlaybackSmoothScroll,
         chatOnLeft: state.chatOnLeft,
+        videoTheaterMode: state.videoTheaterMode,
         showChatHistogram: state.showChatHistogram,
         showProcessingVideosInRecentlyArchived:
           state.showProcessingVideosInRecentlyArchived,
