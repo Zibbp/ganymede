@@ -10,6 +10,7 @@ import useSettingsStore from './store/useSettingsStore';
 import { useEffect } from 'react';
 import useAuthStore from './store/useAuthStore'
 import localFont from 'next/font/local'
+import useTheaterModeStore from './store/useTheaterModeStore'
 const localInterFont = localFont({
   src: "./Inter-Variable.ttf"
 })
@@ -76,10 +77,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const { fetchUser } = useAuthStore()
   const queryClient = getQueryClient()
 
-  const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const theaterModeActive = useTheaterModeStore((state) => state.active);
 
   // Attempt to authenticate user on initial page load
   useEffect(() => {
+    useSettingsStore.persist?.rehydrate()
     fetchUser()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -88,7 +90,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     <MantineProvider defaultColorScheme="dark" theme={theme}>
       <Notifications />
       <QueryClientProvider client={queryClient}>
-        {!videoTheaterMode && <Navbar />}
+        {!theaterModeActive && <Navbar />}
         {children}
         <ReactQueryDevtools />
       </QueryClientProvider>

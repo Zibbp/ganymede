@@ -79,11 +79,13 @@ const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "settings-storage",
+      skipHydration: true,
       partialize: (state) => ({
         videoLimit: state.videoLimit,
         adminItemsPerPage: state.adminItemsPerPage,
         chatPlaybackSmoothScroll: state.chatPlaybackSmoothScroll,
         chatOnLeft: state.chatOnLeft,
+        videoTheaterMode: state.videoTheaterMode,
         showChatHistogram: state.showChatHistogram,
         showProcessingVideosInRecentlyArchived:
           state.showProcessingVideosInRecentlyArchived,
