@@ -6,7 +6,6 @@ import type * as React from 'react'
 import { Container, createTheme, MantineProvider, rem } from '@mantine/core'
 import { Notifications } from '@mantine/notifications'
 import { Navbar } from './layout/Navbar';
-import useSettingsStore from './store/useSettingsStore';
 import { useEffect } from 'react';
 import useAuthStore from './store/useAuthStore'
 import localFont from 'next/font/local'
@@ -81,7 +80,6 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   // Attempt to authenticate user on initial page load
   useEffect(() => {
-    useSettingsStore.persist?.rehydrate()
     fetchUser()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

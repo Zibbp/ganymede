@@ -1,16 +1,16 @@
 import { IconMaximize } from "@tabler/icons-react";
-import useSettingsStore from "@/app/store/useSettingsStore";
+import useTheaterModeStore from "@/app/store/useTheaterModeStore";
 import { useTranslations } from "next-intl";
 import { ButtonTooltip } from "@/components/videojs/ui/button-tooltip";
 import { Button } from "@/components/videojs/ui/button";
 
 const VideoPlayerTheaterModeIcon = () => {
   const t = useTranslations("VideoComponents")
-  const { setVideoTheaterMode } = useSettingsStore()
-  const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const setTheaterModeActive = useTheaterModeStore((state) => state.setActive);
+  const videoTheaterMode = useTheaterModeStore((state) => state.active);
 
   const toggleTheaterMode = () => {
-    setVideoTheaterMode(!videoTheaterMode)
+    setTheaterModeActive(!videoTheaterMode)
   };
   return (
     <ButtonTooltip label={t('theaterModeIconTooltip')} side="top">

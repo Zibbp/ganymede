@@ -40,7 +40,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
 
   const t = useTranslations("VideoPage");
 
-  const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const theaterModeActive = useTheaterModeStore((state) => state.active);
   const setTheaterModeActive = useTheaterModeStore((state) => state.setActive);
   const hideChat = useSettingsStore((state) => state.hideChat);
   const showChatHistogram = useSettingsStore((state) => state.showChatHistogram);
@@ -79,15 +79,14 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   const canShowPlayer =
     !isPending && !isError && !!data &&
     !isLoginRequired() && !isRecordingWithoutPreview;
-  const theaterModeActive = videoTheaterMode && canShowPlayer;
 
   useEffect(() => {
-    setTheaterModeActive(theaterModeActive);
-  }, [setTheaterModeActive, theaterModeActive]);
+    if (!canShowPlayer) setTheaterModeActive(false);
+  }, [canShowPlayer, setTheaterModeActive]);
 
   useEffect(() => {
     return () => setTheaterModeActive(false);
-  }, [setTheaterModeActive]);
+  }, [id, setTheaterModeActive]);
 
   if (isPending) {
     return <GanymedeLoadingText message={t('loading')} />

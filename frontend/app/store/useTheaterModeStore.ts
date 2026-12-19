@@ -5,7 +5,7 @@ interface TheaterModeState {
   setActive: (active: boolean) => void;
 }
 
-// Transient UI state for the mounted video player; the persisted preference lives in useSettingsStore.
+// Transient UI state for the mounted video player.
 const useTheaterModeStore = create<TheaterModeState>((set) => ({
   active: false,
   setActive: (active) =>
