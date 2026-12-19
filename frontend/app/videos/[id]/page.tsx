@@ -79,6 +79,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   const canShowPlayer =
     !isPending && !isError && !!data &&
     !isLoginRequired() && !isRecordingWithoutPreview;
+  const theaterModeVisible = theaterModeActive && canShowPlayer;
 
   useEffect(() => {
     if (!canShowPlayer) setTheaterModeActive(false);
@@ -126,7 +127,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
           <div className={
             isMobile
               ? undefined
-              : (theaterModeActive || fullscreen ? classes.videoPlayerTheaterMode : classes.videoPlayer)
+              : (theaterModeVisible || fullscreen ? classes.videoPlayerTheaterMode : classes.videoPlayer)
           }>
             {isArchiveActive(data.status) && !data.live_preview_available ? (
               <RecordingNotice video={data} />
@@ -157,7 +158,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
               className={
                 isMobile
                   ? undefined
-                  : (theaterModeActive || fullscreen ? classes.chatColumnTheaterMode : classes.chatColumn)
+                  : (theaterModeVisible || fullscreen ? classes.chatColumnTheaterMode : classes.chatColumn)
               }
               style={isMobile ? { height: "100%" } : undefined}
             >
@@ -168,7 +169,7 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
       </Box>
 
       {/* Title bar */}
-      {!theaterModeActive && (
+      {!theaterModeVisible && (
         <VideoTitleBar
           video={data}
           onEditNotes={!isMobile ? openNotesPanel : undefined}
