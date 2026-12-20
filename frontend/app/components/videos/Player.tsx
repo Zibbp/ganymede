@@ -24,6 +24,7 @@ import { useSearchParams } from 'next/navigation';
 import VideoEventBus from '@/app/util/VideoEventBus';
 import VideoPlayerTheaterModeIcon from './PlayerTheaterModeIcon';
 import useSettingsStore from '@/app/store/useSettingsStore';
+import useTheaterModeStore from '@/app/store/useTheaterModeStore';
 import VideoPlayerHideChatIcon from './PlayerHideChatIcon';
 import VideoPlayerAbsoluteTimeIcon from './PlayerAbsoluteTimeIcon';
 import type { GanymedePlayerRef } from './ganymedePlayerRef';
@@ -172,7 +173,7 @@ const VideoPlayer = ({ video, ref }: Params) => {
   const updatePlaybackProgressMutation = useUpdatePlaybackProgressForVideo()
   const setPlaybackProgressMutation = useSetPlaybackProgressForVideo()
 
-  const videoTheaterMode = useSettingsStore((state) => state.videoTheaterMode);
+  const videoTheaterMode = useTheaterModeStore((state) => state.active);
   const showAbsoluteTime = useSettingsStore((state) => state.showAbsoluteTime);
   // video_start_at is the wall-clock time of video second 0 for live
   // archives, resolved to match the chat sync; falls back to created_at.
