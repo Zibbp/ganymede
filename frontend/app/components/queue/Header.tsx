@@ -1,4 +1,5 @@
 import { Queue } from "@/app/hooks/useQueue";
+import { PlatformLabel } from "@/app/components/platform/PlatformBadge";
 import { mediaSrc } from "@/app/util/util";
 import { Container, Divider, Flex, Image, Text, Tooltip } from "@mantine/core";
 import dayjs from "dayjs";
@@ -31,6 +32,8 @@ const QueueHeader = ({ queue }: Params) => {
               </Tooltip>
             </div>
             <Flex>
+              <PlatformLabel platform={queue.edges.vod.platform} className={classes.queueHeaderHoverText} />
+              <Divider mx={5} orientation="vertical" />
               <Tooltip label={t('externalPlatformVideoIdLabel')}>
                 <Text
                   className={classes.queueHeaderHoverText}

@@ -1,4 +1,4 @@
-import { Tooltip } from "@mantine/core";
+import { Group, Text, Tooltip } from "@mantine/core";
 import type { CSSProperties, ReactNode } from "react";
 
 export type ChannelPlatformName = "twitch" | "kick" | "youtube" | string | undefined;
@@ -52,6 +52,19 @@ export const PlatformIcon = ({ platform, size }: IconProps) => {
     </Tooltip>
   );
 };
+
+type LabelProps = {
+  platform: ChannelPlatformName;
+  className?: string;
+};
+
+/** Platform mark followed by its name; unknown platforms show the raw value. */
+export const PlatformLabel = ({ platform, className }: LabelProps) => (
+  <Group gap={6} wrap="nowrap">
+    <PlatformIcon platform={platform} size={16} />
+    <Text className={className}>{PLATFORMS[platform || "twitch"]?.label ?? platform}</Text>
+  </Group>
+);
 
 type BadgeProps = {
   platform: ChannelPlatformName;

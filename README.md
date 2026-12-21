@@ -31,7 +31,7 @@ Ganymede allows archiving of past streams (VODs) and live streams with a real-ti
 - 'Watched channels'
   - Allows watching channels for archiving past broadcasts and live streams. Includes advanced filtering options.
 - Twitch VOD/Livestream support.
-- Kick livestream support (live video and chat; see [Kick](#kick)).
+- Kick livestream support (live video and chat; see [Supported Platforms](#supported-platforms)).
 - Full VOD, Channel, and User management.
 - Custom post-download video FFmpeg parameters.
 - Custom chat render parameters.
@@ -41,7 +41,28 @@ Ganymede allows archiving of past streams (VODs) and live streams with a real-ti
 - Playback / progress saving.
 - Playlists.
 
-## Kick
+## Supported Platforms
+
+| Feature                                   | Twitch | Kick |
+| ----------------------------------------- | :----: | :--: |
+| Live stream video                         |   ✅   |  ✅  |
+| Live chat                                 |   ✅   |  ✅  |
+| Past broadcasts (VODs)                    |   ✅   |  ❌  |
+| Clips                                     |   ✅   |  ❌  |
+| Watched channels: live streams            |   ✅   |  ✅  |
+| Watched channels: VODs and clips          |   ✅   |  ❌  |
+| Live title and category filters           |   ✅   | ✅ ¹ |
+| Title and thumbnail updates while live    |   ✅   |  ✅  |
+| Category chapters for live archives       |   ✅   |  ✅  |
+| Chat playback                             |   ✅   |  ✅  |
+| Platform emotes and badges                |   ✅   |  ✅  |
+| 7TV, BTTV and FFZ emotes                  |   ✅   |  ❌  |
+| Chat rendering to video                   |   ✅   |  ❌  |
+| Live stream proxies                       |   ✅   |  ❌  |
+
+¹ Categories are matched by name, and the category list comes from Twitch.
+
+### Kick
 
 Kick channels can be added from **Admin → Channels → Add** by choosing the Kick platform and entering the channel slug (`kick.com/<slug>`), then watched like any other channel. No credentials are required.
 

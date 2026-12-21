@@ -1,5 +1,6 @@
 "use client"
 import ArchiveStatusBadge from "@/app/components/videos/ArchiveStatusBadge";
+import { PlatformLabel } from "@/app/components/platform/PlatformBadge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiResponse, useAxiosPrivate } from "../hooks/useAxios";
 import { Queue, useGetQueueItems, useStopQueueItem } from "../hooks/useQueue";
@@ -262,6 +263,11 @@ const QueuePage = () => {
               title: t('column.id'),
             },
             { accessor: "edges.vod.edges.channel.name", title: t('column.channel') },
+            {
+              accessor: "edges.vod.platform",
+              title: t('column.platform'),
+              render: ({ edges }) => <PlatformLabel platform={edges.vod.platform} />,
+            },
             { accessor: "edges.vod.ext_id", title: t('column.ext_id') },
             {
               accessor: "edges.vod.status",

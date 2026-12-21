@@ -50,6 +50,7 @@
     "column": {
       "id": "ID",
       "channel": "Kanal",
+      "platform": "Plattform",
       "ext_id": "Externe ID",
       "status": {
         "status": "Status",
