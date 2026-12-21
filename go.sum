@@ -255,8 +255,8 @@ github.com/riverqueue/river/riverdriver/riversqlite v0.51.2 h1:HNpYvgh0FlRSqD3B+
 github.com/riverqueue/river/riverdriver/riversqlite v0.51.2/go.mod h1:pRrU/CFbjNtLKV8xw+PO86dzN0ex24szOFhEwk+Vcuc=
 github.com/riverqueue/river/rivershared v0.51.2 h1:d4MU7Az6iMQb9ADhgi9GEoO1ThB7Ou1Oe2EtvRaRIoA=
 github.com/riverqueue/river/rivershared v0.51.2/go.mod h1:TA2X+6qxE+CRXafi802WVXJ9uYeva4T0nvC0nmOs0N4=
-github.com/riverqueue/river/rivertype v0.51.2 h1:2GIvVH6cRJcXtIlba8bHmZDvlcydtND0PZQBHCRyEsw=
-github.com/riverqueue/river/rivertype v0.51.2/go.mod h1:XKkcRQR6zm8RR/JQa1Q2ywpj8uXQu21quPa4Lpw1Xhw=
+github.com/riverqueue/river/rivertype v0.51.3 h1:gpluzVvHuA3eQZQFCApp97/BTzYAItgBEsz0uexY4YY=
+github.com/riverqueue/river/rivertype v0.51.3/go.mod h1:VbNpqVacLS0aBGPbb7GIUP8rwuMO7hTt42SvYdFmEnU=
 github.com/robfig/cron/v3 v3.0.1 h1:WdRxkvbJztn8LMz/QEvLN5sBU+xKpSqwwUO1Pjr4qDs=
 github.com/robfig/cron/v3 v3.0.1/go.mod h1:eQICP3HwyT7UooqI/z+Ov+PtYAWygg1TEWWzGIFLtro=
 github.com/rogpeppe/go-internal v1.6.1/go.mod h1:xXDCJY+GAPziupqXw64V24skbSoqbTEfhy4qGm1nDQc=
