@@ -828,6 +828,9 @@ func (c *TwitchConnection) CheckIfStreamIsLive(ctx context.Context, channelName 
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
+	if resp.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
 	// If the response status is not 200 or 403 the stream is not live
 	// This request is not authenticated, so it can return 403 if the stream is sub-only or geo-blocked
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusForbidden {

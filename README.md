@@ -60,7 +60,7 @@ Ganymede allows archiving of past streams (VODs) and live streams with a real-ti
 | Chat rendering to video                   |   ✅   |  ❌  |
 | Live stream proxies                       |   ✅   |  ❌  |
 
-¹ Categories are matched by name, and the category list comes from Twitch.
+¹ Categories are matched by name. The category list comes from Twitch; type a name to add a Kick-only category.
 
 ### Kick
 

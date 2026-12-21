@@ -143,6 +143,13 @@ func (s *Service) ReadLogFile(c echo.Context, qID uuid.UUID, logType string) ([]
 		return nil, err
 	}
 	path := fmt.Sprintf("%s/%s-%s.log", env.LogsDir, q.Edges.Vod.ID, logType)
+	return readLogTail(path)
+}
+
+func readLogTail(path string) ([]byte, error) {
+	if !utils.FileExists(path) {
+		return []byte("No log output yet."), nil
+	}
 	logLines, err := utils.ReadLastLines(path, 30)
 	if err != nil {
 		return nil, err
