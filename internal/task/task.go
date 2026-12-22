@@ -202,9 +202,13 @@ func (s *Service) StorageMigration() error {
 					continue
 				}
 
-				// Move profile image to new directory
+				// Move profile image to new directory, preserving its extension.
 				oldProfilePath := ch.ImagePath
-				newProfilePath := fmt.Sprintf("%s/profile.png", newChannelDir)
+				profileExt := path.Ext(oldProfilePath)
+				if profileExt == "" {
+					profileExt = ".png"
+				}
+				newProfilePath := fmt.Sprintf("%s/profile%s", newChannelDir, profileExt)
 				profileMoved := false
 				if err := os.Rename(oldProfilePath, newProfilePath); err != nil {
 					if !os.IsNotExist(err) {

@@ -20,6 +20,7 @@ import { useTranslations } from "next-intl";
 import { UseFloatingWindowOptions } from "@mantine/hooks"
 import ChatChatterMessages from "./ChatChatterMessages"
 import { IGNORED_BADGES, processComment } from "@/app/util/chat";
+import { isChatDataReady } from "@/app/util/chatReady";
 
 // Constants moved to top level
 const CHAT_OFFSET_SIZE = 10;
@@ -80,6 +81,7 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
   const queuedIdsRef = useRef<Set<string>>(new Set());
   const processedIdsRef = useRef<Set<string>>(new Set());
   const processedIdsOrderRef = useRef<string[]>([]);
+  const initializedChatVideoRef = useRef<string | null>(null);
   const chatMapsRef = useRef<ChatMaps>({
     emoteMap: new Map(),
     thirdPartyEmoteMap: new Map(),
@@ -105,8 +107,8 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
 
   // Chat is ready once emote/badge data has loaded without errors. Latched:
   // once ready it stays ready, so a later transient refetch failure cannot
-  // blank an active chat.
-  const chatDataReady = Boolean(chatEmotes?.length) && Boolean(chatBadges?.length) && !emotesError && !badgesError;
+  // blank an active chat. Empty arrays are valid and must still initialize.
+  const chatDataReady = isChatDataReady(chatEmotes, chatBadges, emotesError, badgesError);
   if (chatDataReady && !isReady) {
     setIsReady(true);
   }
@@ -398,7 +400,18 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
     }
     // Wait until both have loaded; either may legitimately be empty
     // (e.g. a Kick chat without badges or emotes).
-    if (!chatEmotes || !chatBadges) return;
+    if (chatEmotes == null || chatBadges == null) return;
+    if (initializedChatVideoRef.current === video.id) return;
+    initializedChatVideoRef.current = video.id;
+
+    chatMapsRef.current = {
+      emoteMap: new Map(),
+      thirdPartyEmoteMap: new Map(),
+      generalBadgeMap: new Map(),
+      subscriptionBadgeMap: new Map(),
+      subscriptionGiftBadgeMap: new Map(),
+      bitBadgeMap: new Map(),
+    };
 
     try {
       // Process emotes
@@ -443,9 +456,10 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
         })
       );
     } catch (error) {
+      initializedChatVideoRef.current = null;
       handleError(error as Error, "Chat initialization");
     }
-  }, [chatEmotes, chatBadges, addCustomComment, handleError, emotesError, badgesError, t]);
+  }, [chatEmotes, chatBadges, addCustomComment, handleError, emotesError, badgesError, t, video.id]);
 
   // Chat update interval
   useEffect(() => {

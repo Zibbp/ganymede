@@ -82,6 +82,7 @@ func SetupWorker(ctx context.Context) (*tasks_worker.RiverWorkerClient, error) {
 
 	chapterService := chapter.NewService(db)
 	channelService := channel.NewService(db, platformTwitch)
+	channelService.Platforms = platforms
 	vodService := vod.NewService(db, riverClient, platformTwitch)
 	vodService.Platforms = platforms
 	queueService := queue.NewService(db, vodService, channelService, riverClient)

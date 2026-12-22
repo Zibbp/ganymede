@@ -148,6 +148,7 @@ func SetupApplication(ctx context.Context) (*Application, error) {
 
 	authService := auth.NewService(db, &envConfig)
 	channelService := channel.NewService(db, platformTwitch)
+	channelService.Platforms = platforms
 	vodService := vod.NewService(db, riverClient, platformTwitch)
 	vodService.Platforms = platforms
 	queueService := queue.NewService(db, vodService, channelService, riverClient)

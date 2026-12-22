@@ -18,7 +18,6 @@ import (
 	"github.com/zibbp/ganymede/internal/channel"
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/database"
-	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/queue"
 	"github.com/zibbp/ganymede/internal/storage"
@@ -146,6 +145,36 @@ func (s *Service) createArchiveRecordsAndEnqueue(ctx context.Context, vodDTO vod
 	return &ArchiveResponse{Queue: q, Video: v}, nil
 }
 
+func channelPlatformDisplayName(p utils.VideoPlatform) string {
+	switch p {
+	case utils.PlatformTwitch:
+		return "Twitch"
+	case utils.PlatformKick:
+		return "Kick"
+	case utils.PlatformYoutube:
+		return "YouTube"
+	default:
+		return string(p)
+	}
+}
+
+func channelPlatformCollisionError(channelName string, existing, requested utils.VideoPlatform) error {
+	return fmt.Errorf(
+		"channel name %q is used by a %s channel; add the %s channel before the %s channel with the same name",
+		channelName,
+		channelPlatformDisplayName(existing),
+		channelPlatformDisplayName(requested),
+		channelPlatformDisplayName(existing),
+	)
+}
+
+func (s *Service) ensureChannelPlatform(channel *ent.Channel, requested utils.VideoPlatform) error {
+	if channel.Platform == "" || channel.Platform == requested {
+		return nil
+	}
+	return channelPlatformCollisionError(channel.Name, channel.Platform, requested)
+}
+
 // ArchiveChannel - Create channel entry in database along with folder, profile image, etc.
 func (s *Service) ArchiveChannel(ctx context.Context, channelName string) (*ent.Channel, error) {
 	if s.PlatformTwitch == nil {
@@ -164,8 +193,8 @@ func (s *Service) ArchiveChannel(ctx context.Context, channelName string) (*ent.
 	if cCheck {
 		// Kick channels only avoid name collisions when added after the
 		// Twitch channel, so explain the order instead of a generic error.
-		if existing, err := s.ChannelService.GetChannelByName(platformChannel.Login); err == nil && existing.Platform == utils.PlatformKick {
-			return nil, fmt.Errorf("channel name %q is used by a Kick channel; add the Twitch channel before the Kick channel with the same name", platformChannel.Login)
+		if existing, err := s.ChannelService.GetChannelByName(platformChannel.Login); err == nil && existing.Platform != "" && existing.Platform != utils.PlatformTwitch {
+			return nil, channelPlatformCollisionError(platformChannel.Login, existing.Platform, utils.PlatformTwitch)
 		}
 		return nil, fmt.Errorf("channel already exists")
 	}
@@ -218,7 +247,6 @@ func (s *Service) ArchiveKickChannel(ctx context.Context, slug string) (*ent.Cha
 	if err != nil {
 		return nil, err
 	}
-	env := config.GetEnvConfig()
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	platformChannel, err := kick.GetChannel(ctx, &slug, nil)
 	if err != nil {
@@ -244,24 +272,16 @@ func (s *Service) ArchiveKickChannel(ctx context.Context, slug string) (*ent.Cha
 		extLogin = platformChannel.Login
 	}
 
-	channelFolderName, err := GetChannelFolderName(ChannelTemplateInput{
-		ChannelName:        name,
-		ChannelID:          platformChannel.ID,
-		ChannelDisplayName: displayName,
-	})
-	if err != nil {
-		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel name")
-		channelFolderName = name
-	}
-	if err := utils.CreateDirectory(fmt.Sprintf("%s/%s", env.VideosDir, channelFolderName)); err != nil {
+	basePath := channel.ProfileImageBasePath(name, platformChannel.ID, displayName)
+	if err := utils.CreateDirectory(filepath.Dir(basePath)); err != nil {
 		return nil, fmt.Errorf("error creating channel folder: %v", err)
 	}
-	imagePath := filepath.Join(env.VideosDir, channelFolderName, "profile.png")
+	imagePath := basePath + ".png"
 	if platformChannel.ProfileImageURL != "" {
-		if err := utils.DownloadFile(ctx, platformChannel.ProfileImageURL, imagePath); err != nil {
-			log.Error().Err(err).Msg("error downloading kick channel profile image")
-		} else if err := exec.EnsureImageMatchesExtension(ctx, imagePath); err != nil {
-			log.Warn().Err(err).Msg("error converting kick channel profile image")
+		if path, _, err := channel.DownloadProfileImage(ctx, platformChannel.ProfileImageURL, basePath, false); err != nil {
+			log.Error().Err(err).Msg("error updating kick channel profile image")
+		} else {
+			imagePath = path
 		}
 	}
 
@@ -335,6 +355,9 @@ func (s *Service) ArchiveVideo(ctx context.Context, input ArchiveVideoInput) (*A
 	channel, err := s.ChannelService.GetChannelByName(video.UserLogin)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching channel: %v", err)
+	}
+	if err := s.ensureChannelPlatform(channel, utils.PlatformTwitch); err != nil {
+		return nil, err
 	}
 
 	// Generate Ganymede video ID for directory and file naming
@@ -497,6 +520,9 @@ func (s *Service) ArchiveClip(ctx context.Context, input ArchiveClipInput) (*Arc
 	channel, err := s.ChannelService.GetChannelByExtId(clip.ChannelID)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching channel: %v", err)
+	}
+	if err := s.ensureChannelPlatform(channel, utils.PlatformTwitch); err != nil {
+		return nil, err
 	}
 
 	// Generate Ganymede video ID for directory and file naming

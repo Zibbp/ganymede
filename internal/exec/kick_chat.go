@@ -96,6 +96,36 @@ func kickBadgeVersion(imageURL string) string {
 	return strconv.FormatUint(uint64(h.Sum32()), 36)
 }
 
+// kickSubscriberBadgeURL picks the highest channel subscriber badge tier not
+// exceeding the chatter's legacy subscriber month count.
+func kickSubscriberBadgeURL(months int, badges []platform.KickSubscriberBadge) string {
+	if months <= 0 || len(badges) == 0 {
+		return ""
+	}
+	bestMonths := -1
+	bestURL := ""
+	smallestMonths := -1
+	smallestURL := ""
+	for _, badge := range badges {
+		imageURL := badge.BadgeImage.Src
+		if badge.Months <= 0 || imageURL == "" {
+			continue
+		}
+		if smallestMonths == -1 || badge.Months < smallestMonths {
+			smallestMonths = badge.Months
+			smallestURL = imageURL
+		}
+		if badge.Months <= months && badge.Months > bestMonths {
+			bestMonths = badge.Months
+			bestURL = imageURL
+		}
+	}
+	if bestURL != "" {
+		return bestURL
+	}
+	return smallestURL
+}
+
 // replaceKickEmoteTokens turns "[emote:ID:name]" tokens into the emote name
 // and returns Twitch-style "start-end" (inclusive, byte offset) locations.
 func replaceKickEmoteTokens(content string) (string, []utils.LiveCommentEmote) {
@@ -134,7 +164,7 @@ func replaceKickEmoteTokens(content string) (string, []utils.LiveCommentEmote) {
 	return b.String(), emotes
 }
 
-func convertKickChatMessage(msg kickChatMessage, receivedAt time.Time) utils.LiveComment {
+func convertKickChatMessage(msg kickChatMessage, receivedAt time.Time, subscriberBadges ...platform.KickSubscriberBadge) utils.LiveComment {
 	body, emotes := replaceKickEmoteTokens(msg.Content)
 	ts := receivedAt
 	if t, err := time.Parse(time.RFC3339, msg.CreatedAt); err == nil {
@@ -158,6 +188,25 @@ func convertKickChatMessage(msg kickChatMessage, receivedAt time.Time) utils.Liv
 		comment.Author.Name = strings.ToLower(msg.Sender.Username)
 	}
 
+	seenBadges := make(map[string]struct{}, len(msg.Sender.Identity.Badges)+len(msg.Sender.Identity.BadgesV2))
+	appendBadge := func(id, name, title, version, imageURL string) {
+		if id == "" {
+			return
+		}
+		key := id + "\x00" + version
+		if _, ok := seenBadges[key]; ok {
+			return
+		}
+		seenBadges[key] = struct{}{}
+		badge := utils.LiveCommentBadge{
+			ID: id, Name: name, Title: title, Version: version,
+		}
+		if imageURL != "" {
+			badge.Icons = []utils.LiveCommentBadgeIcon{{ID: id, URL: imageURL}}
+		}
+		comment.Author.Badges = append(comment.Author.Badges, badge)
+	}
+
 	for _, b := range msg.Sender.Identity.Badges {
 		switch b.Type {
 		case "moderator", "broadcaster":
@@ -165,34 +214,29 @@ func convertKickChatMessage(msg kickChatMessage, receivedAt time.Time) utils.Liv
 		case "subscriber", "founder":
 			comment.Author.IsSubscriber = true
 		}
+		version := "1"
+		if b.Count > 0 {
+			version = strconv.Itoa(b.Count)
+		}
+		title := b.Text
+		if title == "" {
+			title = b.Type
+		}
+		imageURL := ""
+		if b.Type == "subscriber" {
+			imageURL = kickSubscriberBadgeURL(b.Count, subscriberBadges)
+		}
+		appendBadge(b.Type, b.Type, title, version, imageURL)
 	}
-	if len(msg.Sender.Identity.BadgesV2) > 0 {
-		for _, b := range msg.Sender.Identity.BadgesV2 {
-			if b.Name == "" || b.ImageURL == "" {
-				continue
-			}
-			// One badge name per image: Kick reuses names like "level" for
-			// different images, and the playback API keeps one version of
-			// non-Twitch-special badges.
-			name := b.Name + "_" + kickBadgeVersion(b.ImageURL)
-			comment.Author.Badges = append(comment.Author.Badges, utils.LiveCommentBadge{
-				ID:      name,
-				Name:    name,
-				Title:   b.Name,
-				Version: "1",
-				Icons:   []utils.LiveCommentBadgeIcon{{ID: name, URL: b.ImageURL}},
-			})
+	for _, b := range msg.Sender.Identity.BadgesV2 {
+		if b.Name == "" || b.ImageURL == "" {
+			continue
 		}
-	} else {
-		for _, b := range msg.Sender.Identity.Badges {
-			version := "1"
-			if b.Count > 0 {
-				version = strconv.Itoa(b.Count)
-			}
-			comment.Author.Badges = append(comment.Author.Badges, utils.LiveCommentBadge{
-				ID: b.Type, Name: b.Type, Title: b.Text, Version: version,
-			})
-		}
+		// One badge name per image: Kick reuses names like "level" for
+		// different images, and the playback API keeps one version of
+		// non-Twitch-special badges.
+		name := b.Name + "_" + kickBadgeVersion(b.ImageURL)
+		appendBadge(name, name, b.Name, "1", b.ImageURL)
 	}
 
 	if msg.Type == "reply" && msg.Metadata != nil && msg.Metadata.OriginalMessage != nil {
@@ -386,7 +430,7 @@ func runKickChatSession(ctx context.Context, kc *platform.KickConnection, slug s
 				logger.Debug().Err(err).Msg("skipping undecodable kick chat message")
 				continue
 			}
-			if err := writer.Append(convertKickChatMessage(msg, time.Now())); err != nil {
+			if err := writer.Append(convertKickChatMessage(msg, time.Now(), ch.SubscriberBadges...)); err != nil {
 				logger.Error().Err(err).Str("message_id", msg.ID).Msg("error saving kick chat message")
 				continue
 			}

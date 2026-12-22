@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,9 @@ type KickConnection struct {
 
 	emoteCacheMu sync.Mutex
 	emoteCache   map[string]kickEmoteCacheEntry
+
+	// retryBackoff overrides the initial retry delay in tests.
+	retryBackoff time.Duration
 }
 
 type kickEmoteCacheEntry struct {
@@ -202,41 +206,47 @@ var errKickNotFound = errors.New("kick resource not found")
 // longer exists, i.e. the broadcast has just ended.
 var errKickPlaylistNotFound = errors.New("kick playlist not found (stream ended)")
 
-// doJSON performs a request and decodes JSON into out, retrying transient
-// Cloudflare and server failures.
-func (k *KickConnection) doJSON(ctx context.Context, method, rawURL string, payload []byte, out any) error {
+// doRequest performs a request and retries transient Cloudflare, rate-limit
+// and server failures. Successful and permanent responses are returned
+// without retrying; exhausted transient failures return the last error.
+func (k *KickConnection) doRequest(ctx context.Context, method, rawURL string, payload []byte, headers http.Header) (int, []byte, error) {
 	var lastErr error
-	backoff := 2 * time.Second
+	initialBackoff := k.retryBackoff
+	if initialBackoff <= 0 {
+		initialBackoff = 2 * time.Second
+	}
+	backoff := initialBackoff
 	for attempt := 1; attempt <= kickMaxAttempts; attempt++ {
 		var body io.Reader
 		if payload != nil {
-			body = strings.NewReader(string(payload))
+			body = bytes.NewReader(payload)
 		}
 		req, err := k.newRequest(ctx, method, rawURL, body)
 		if err != nil {
-			return err
+			return 0, nil, err
+		}
+		for name, values := range headers {
+			req.Header.Del(name)
+			for _, value := range values {
+				req.Header.Add(name, value)
+			}
 		}
 		resp, err := k.client().Do(req)
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 			_ = resp.Body.Close()
-			switch {
-			case readErr != nil:
+			if readErr != nil {
 				lastErr = fmt.Errorf("read kick response: %w", readErr)
-			case resp.StatusCode == http.StatusNotFound:
-				return fmt.Errorf("%s: %w", rawURL, errKickNotFound)
-			case resp.StatusCode == http.StatusOK:
-				if out == nil {
-					return nil
+			} else {
+				status := resp.StatusCode
+				switch {
+				case status == http.StatusOK || status == http.StatusNotFound:
+					return status, data, nil
+				case status == http.StatusForbidden || status == http.StatusTooManyRequests || status >= 500:
+					lastErr = fmt.Errorf("kick request %s returned %d (possible Cloudflare challenge or rate limit)", rawURL, status)
+				default:
+					return status, data, nil
 				}
-				if err := json.Unmarshal(data, out); err != nil {
-					return fmt.Errorf("decode kick response from %s: %w", rawURL, err)
-				}
-				return nil
-			case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-				lastErr = fmt.Errorf("kick request %s returned %d (possible Cloudflare challenge or rate limit)", rawURL, resp.StatusCode)
-			default:
-				return fmt.Errorf("kick request %s returned %d", rawURL, resp.StatusCode)
 			}
 		} else {
 			lastErr = fmt.Errorf("kick request %s: %w", rawURL, err)
@@ -248,12 +258,35 @@ func (k *KickConnection) doJSON(ctx context.Context, method, rawURL string, payl
 		log.Debug().Err(lastErr).Int("attempt", attempt).Msg("retrying kick request")
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, nil, ctx.Err()
 		case <-time.After(backoff):
 		}
 		backoff *= 2
 	}
-	return lastErr
+	return 0, nil, lastErr
+}
+
+// doJSON performs a request and decodes JSON into out, retrying transient
+// Cloudflare and server failures.
+func (k *KickConnection) doJSON(ctx context.Context, method, rawURL string, payload []byte, out any) error {
+	status, data, err := k.doRequest(ctx, method, rawURL, payload, nil)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusNotFound:
+		return fmt.Errorf("%s: %w", rawURL, errKickNotFound)
+	case http.StatusOK:
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("decode kick response from %s: %w", rawURL, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("kick request %s returned %d", rawURL, status)
+	}
 }
 
 // GetKickChannel fetches the raw Kick channel document by slug.
@@ -282,23 +315,24 @@ func (k *KickConnection) GetLiveMasterPlaylist(ctx context.Context, slug string)
 	if ch.Livestream == nil || !ch.Livestream.IsLive || ch.PlaybackURL == "" {
 		return nil, fmt.Errorf("kick channel %s is not live: %w", slug, ErrorNoStreamsFound{})
 	}
-	req, err := k.newRequest(ctx, http.MethodGet, ch.PlaybackURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.apple.mpegurl, */*")
-	resp, err := k.client().Do(req)
+	status, body, err := k.doRequest(
+		ctx,
+		http.MethodGet,
+		ch.PlaybackURL,
+		nil,
+		http.Header{"Accept": []string{"application/vnd.apple.mpegurl, */*"}},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("fetch kick playlist: %w", err)
 	}
-	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode == http.StatusNotFound {
+	switch status {
+	case http.StatusNotFound:
 		return nil, fmt.Errorf("fetch kick playlist: %w", errKickPlaylistNotFound)
+	case http.StatusOK:
+	default:
+		return nil, fmt.Errorf("fetch kick playlist: status %d", status)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch kick playlist: status %d", resp.StatusCode)
-	}
-	playlist, err := hls.DecodeMultivariant(resp.Body)
+	playlist, err := hls.DecodeMultivariant(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("decode kick playlist: %w", err)
 	}

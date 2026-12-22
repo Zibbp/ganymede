@@ -12,12 +12,14 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
+
+	_ "golang.org/x/image/webp"
 
 	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/internal/chat"
@@ -288,15 +290,44 @@ func fetchKickAsset(ctx context.Context, client *http.Client, u string) (kickAss
 	if len(data) > kickAssetMaxBytes {
 		return kickAsset{}, fmt.Errorf("larger than %d bytes: %w", kickAssetMaxBytes, errKickAssetGone)
 	}
-	cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data))
-	// Formats Go cannot decode (SVG, AVIF) are accepted by content type.
-	if decodeErr != nil && !strings.HasPrefix(http.DetectContentType(data), "image/") &&
-		!strings.HasPrefix(resp.Header.Get("Content-Type"), "image/") {
-		return kickAsset{}, fmt.Errorf("not an image: %w", errKickAssetGone)
+	cfg, err := inspectKickAssetImage(data)
+	if err != nil {
+		return kickAsset{}, err
 	}
-	a := kickAsset{data: base64.StdEncoding.EncodeToString(data), width: kickDefaultEmoteSize, height: kickDefaultEmoteSize}
-	if decodeErr == nil && cfg.Width > 0 {
-		a.width, a.height = int64(cfg.Width), int64(cfg.Height)
+	width, height := kickAssetDisplaySize(cfg)
+	return kickAsset{
+		data:   base64.StdEncoding.EncodeToString(data),
+		width:  width,
+		height: height,
+	}, nil
+}
+
+// inspectKickAssetImage validates a supported Kick asset format (PNG, JPEG,
+// GIF, or WebP) and returns its dimensions. Original bytes are preserved so
+// browsers receive the native format, including WebP.
+func inspectKickAssetImage(data []byte) (image.Config, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err == nil {
+		return cfg, nil
 	}
-	return a, nil
+	// x/image/webp does not decode multi-frame/animated WebP configs in all
+	// cases; accept valid WebP containers with fallback dimensions.
+	if isWebP(data) {
+		return image.Config{}, nil
+	}
+	return image.Config{}, fmt.Errorf("decode kick asset image config: %w: %v", errKickAssetGone, err)
+}
+
+// kickAssetDisplaySize keeps embedded emotes at the chat player's standard
+// height while preserving the source aspect ratio.
+func kickAssetDisplaySize(cfg image.Config) (int64, int64) {
+	height := int64(kickDefaultEmoteSize)
+	width := height
+	if cfg.Width > 0 && cfg.Height > 0 {
+		width = int64(math.Round(float64(height) * float64(cfg.Width) / float64(cfg.Height)))
+		if width < 1 {
+			width = 1
+		}
+	}
+	return width, height
 }

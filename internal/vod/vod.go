@@ -819,7 +819,7 @@ func (s *Service) GetChatBadges(ctx context.Context, vodID uuid.UUID) (*platform
 							Name:       badge.Name,
 							Version:    v,
 							Title:      badgeTitle,
-							ImageUrl1X: fmt.Sprintf("data:image/png;base64,%s", imgData.Bytes),
+							ImageUrl1X: chat.ImageDataURL(imgData.Bytes),
 						})
 					}
 				}
@@ -841,7 +841,7 @@ func (s *Service) GetChatBadges(ctx context.Context, vodID uuid.UUID) (*platform
 							Name:       badge.Name,
 							Version:    v,
 							Title:      imgData.Title,
-							ImageUrl1X: fmt.Sprintf("data:image/png;base64,%s", imgData.Bytes),
+							ImageUrl1X: chat.ImageDataURL(imgData.Bytes),
 						})
 					}
 				}
@@ -862,7 +862,7 @@ func (s *Service) GetChatBadges(ctx context.Context, vodID uuid.UUID) (*platform
 							Name:       badge.Name,
 							Version:    v,
 							Title:      imgData.Title,
-							ImageUrl1X: fmt.Sprintf("data:image/png;base64,%s", imgData.Bytes),
+							ImageUrl1X: chat.ImageDataURL(imgData.Bytes),
 						})
 					}
 				}
@@ -882,7 +882,7 @@ func (s *Service) GetChatBadges(ctx context.Context, vodID uuid.UUID) (*platform
 							Name:       badge.Name,
 							Version:    v,
 							Title:      imgData.Title,
-							ImageUrl1X: fmt.Sprintf("data:image/png;base64,%s", imgData.Bytes),
+							ImageUrl1X: chat.ImageDataURL(imgData.Bytes),
 						})
 					}
 					break
