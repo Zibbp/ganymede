@@ -80,8 +80,8 @@ type probeResult struct {
 	err      error
 }
 
-// Service checks TEMP_DIR free space against the configured thresholds plus the
-// space that accepted work still needs.
+// Service checks TEMP_DIR free space against the configured thresholds. The
+// space that accepted work still needs is added to the critical threshold.
 type Service struct {
 	tempDir        string
 	probe          probeFunc
@@ -249,11 +249,12 @@ func statusFromReadings(r probeResult) Status {
 	if r.workload != nil {
 		status.Workload = *r.workload
 	}
-	available := r.free - status.Workload.ReservedBytes()
+	// The reserve does not raise the warning threshold, so a long capture does not
+	// keep other streams from starting while there is enough space.
 	switch {
-	case available <= t.CriticalBytes:
+	case r.free-status.Workload.ReservedBytes() <= t.CriticalBytes:
 		status.State = StateCritical
-	case available <= t.WarningBytes:
+	case r.free <= t.WarningBytes:
 		status.State = StateWarning
 	}
 	return status

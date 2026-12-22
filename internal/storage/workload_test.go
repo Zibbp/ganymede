@@ -40,22 +40,21 @@ func TestReservedBytes(t *testing.T) {
 	}.ReservedBytes(), "every conversion plus the largest conversion of a running capture")
 }
 
-func TestCheckAddsReserveToThresholds(t *testing.T) {
+func TestCheckAddsReserveToCriticalThreshold(t *testing.T) {
 	initTestConfig(t)
 
 	workload := Workload{
-		Captures:    []Capture{{SizeBytes: 20 * gb, ConversionBytes: 22 * gb}},
-		Conversions: []Conversion{{RemainingBytes: 8 * gb}},
+		Captures: []Capture{{SizeBytes: 40 * gb, ConversionBytes: 44 * gb}},
 	}
 	cases := []struct {
-		name string
-		free int64
-		want State
+		name    string
+		free    int64
+		want    State
+		blocked bool
 	}{
-		{"above warning plus reserve is ok", 81 * gb, StateOK},
-		{"at warning plus reserve is warning", 80 * gb, StateWarning},
-		{"above critical plus reserve is warning", 36 * gb, StateWarning},
-		{"at critical plus reserve is critical", 35 * gb, StateCritical},
+		{"reserve does not raise the warning threshold", 80 * gb, StateOK, false},
+		{"at warning is warning", 50 * gb, StateWarning, true},
+		{"at critical plus reserve is critical", 49 * gb, StateCritical, true},
 	}
 	setThresholds(t, true, 50, 5)
 	for _, tc := range cases {
@@ -66,6 +65,11 @@ func TestCheckAddsReserveToThresholds(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, status.State)
 			assert.Equal(t, tc.free, status.FreeBytes)
+			if tc.blocked {
+				assert.ErrorIs(t, Gate(context.Background(), svc), ErrLowSpace)
+			} else {
+				assert.NoError(t, Gate(context.Background(), svc))
+			}
 		})
 	}
 }
@@ -77,7 +81,7 @@ func TestCheckWorkloadFollowsSetting(t *testing.T) {
 	svc := newService("/tmp", time.Minute, fakeProbe(60*gb, 100*gb))
 	svc.workload = func(context.Context) (Workload, error) {
 		calls++
-		return Workload{Conversions: []Conversion{{RemainingBytes: 20 * gb}}}, nil
+		return Workload{Conversions: []Conversion{{RemainingBytes: 55 * gb}}}, nil
 	}
 
 	setThresholds(t, false, 50, 5)
@@ -91,13 +95,13 @@ func TestCheckWorkloadFollowsSetting(t *testing.T) {
 	for range 3 {
 		status, err = svc.Check(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, StateWarning, status.State)
+		assert.Equal(t, StateCritical, status.State)
 	}
 	assert.Equal(t, 1, calls, "the workload is cached with the reading")
 
 	status, err = svc.Refresh(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, StateWarning, status.State)
+	assert.Equal(t, StateCritical, status.State)
 	assert.Equal(t, 2, calls, "a refresh takes a new reading")
 }
 

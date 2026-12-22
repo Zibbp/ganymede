@@ -300,7 +300,7 @@
       "storageCheckEnabledLabel": "Speicherplatzprüfung aktivieren",
       "storageCheckEnabledDescription": "Neue Archive pausieren, wenn der Speicherplatz im Temp-Verzeichnis knapp ist, und eine Systemwarnung senden.",
       "tempDirWarningThresholdLabel": "Warnschwelle für Temp-Verzeichnis (GB)",
-      "tempDirWarningThresholdDescription": "Neue Archive werden pausiert, wenn der freie Speicherplatz im Temp-Verzeichnis unter diesen Wert plus den noch benötigten Platz für Videokonvertierungen fällt. Laufende Archive werden noch abgeschlossen.",
+      "tempDirWarningThresholdDescription": "Neue Archive werden pausiert, wenn der freie Speicherplatz im Temp-Verzeichnis unter diesen Wert fällt. Laufende Archive werden noch abgeschlossen.",
       "tempDirCriticalThresholdLabel": "Kritische Schwelle für Temp-Verzeichnis (GB)",
       "tempDirCriticalThresholdDescription": "Laufende Live-Aufnahmen werden einzeln nacheinander gestoppt und neue Archive pausiert, wenn der freie Speicherplatz unter diesen Wert plus den noch benötigten Platz für Videokonvertierungen fällt.",
       "tempDirThresholdRequired": "Pflichtfeld",

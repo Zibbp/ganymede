@@ -5448,7 +5448,7 @@ const docTemplate = `{
                             "minimum": 0
                         },
                         "temp_dir_warning_threshold_gb": {
-                            "description": "Pause new archives below this much free space (GB) plus the reserve for video conversions.",
+                            "description": "Pause new archives below this much free space (GB).",
                             "type": "integer",
                             "minimum": 0
                         }
