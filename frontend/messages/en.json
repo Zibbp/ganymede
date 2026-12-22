@@ -673,6 +673,7 @@
     "multiDeleteButton": "Delete Videos"
   },
   "AdminWatchedComponents": {
+    "kickLiveOnly": "Kick supports live recording and chat only. VOD, clip and chat rendering settings apply to Twitch channels only.",
     "deleteNotification": "Watched channel deleted",
     "deleteConfirmText": "Are you sure you want to delete this watched channel?",
     "deleteButton": "Delete Watched Channel",

@@ -296,11 +296,13 @@ func (s *Service) ArchiveKickChannel(ctx context.Context, slug string) (*ent.Cha
 }
 
 type ArchiveVideoInput struct {
-	VideoId     string
-	ChannelId   uuid.UUID
-	Quality     utils.VodQuality
-	ArchiveChat bool
-	RenderChat  bool
+	// The watcher already checked the playlist for this specific broadcast.
+	VerifiedLiveStreamID string `json:"-"`
+	VideoId              string
+	ChannelId            uuid.UUID
+	Quality              utils.VodQuality
+	ArchiveChat          bool
+	RenderChat           bool
 }
 
 func (s *Service) ArchiveVideo(ctx context.Context, input ArchiveVideoInput) (*ArchiveResponse, error) {
@@ -638,8 +640,6 @@ func (s *Service) ArchiveLivestream(ctx context.Context, input ArchiveVideoInput
 		return nil, err
 	}
 
-	envConfig := config.GetEnvConfig()
-
 	channel, err := s.ChannelService.GetChannel(input.ChannelId)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching channel: %v", err)
@@ -661,6 +661,18 @@ func (s *Service) ArchiveLivestream(ctx context.Context, input ArchiveVideoInput
 	if err != nil {
 		return nil, err
 	}
+
+	if videoPlatform == utils.PlatformKick && (input.VerifiedLiveStreamID == "" || video.ID != input.VerifiedLiveStreamID) {
+		live, err := livePlatform.CheckIfStreamIsLive(ctx, platform.ChannelLogin(channel.Name, channel.ExtLogin))
+		if err != nil {
+			return nil, fmt.Errorf("verify live playlist: %w", err)
+		}
+		if !live {
+			return nil, platform.ErrorNoStreamsFound{}
+		}
+	}
+
+	envConfig := config.GetEnvConfig()
 
 	// Generate Ganymede video ID for directory and file naming
 	vUUID, err := uuid.NewUUID()

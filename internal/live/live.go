@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,6 +138,12 @@ func (s *Service) GetLiveWatchedChannels(c echo.Context) ([]*ent.Live, error) {
 	return watchedChannels, nil
 }
 
+func (l *Live) applyPlatform(provider utils.VideoPlatform) {
+	if provider == utils.PlatformKick {
+		l.WatchVod, l.WatchClips, l.RenderChat = false, false, false
+	}
+}
+
 func (s *Service) AddLiveWatchedChannel(ctx context.Context, liveDto Live) (*ent.Live, error) {
 	// Check if channel is already in database
 	liveWatchedChannel, err := s.Store.Client.Live.Query().WithChannel().Where(live.HasChannelWith(channel.ID(liveDto.ID))).All(context.Background())
@@ -146,6 +153,12 @@ func (s *Service) AddLiveWatchedChannel(ctx context.Context, liveDto Live) (*ent
 	if len(liveWatchedChannel) > 0 {
 		return nil, fmt.Errorf("channel already watched")
 	}
+
+	ch, err := s.Store.Client.Channel.Query().Where(channel.ID(liveDto.ID)).Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get watched channel: %w", err)
+	}
+	liveDto.applyPlatform(ch.Platform)
 
 	// Validate conflicting options
 	if liveDto.StrictCategoriesLive && liveDto.BlacklistCategories {
@@ -211,6 +224,12 @@ func (s *Service) AddLiveWatchedChannel(ctx context.Context, liveDto Live) (*ent
 }
 
 func (s *Service) UpdateLiveWatchedChannel(ctx context.Context, liveDto Live) (*ent.Live, error) {
+	ch, err := s.Store.Client.Live.Query().Where(live.ID(liveDto.ID)).QueryChannel().Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get watched channel: %w", err)
+	}
+	liveDto.applyPlatform(ch.Platform)
+
 	// Validate conflicting options
 	if liveDto.StrictCategoriesLive && liveDto.BlacklistCategories {
 		return nil, fmt.Errorf("conflicting category options: strict_categories_live and blacklist_categories cannot both be enabled")
@@ -319,15 +338,37 @@ func (s *Service) Check(ctx context.Context) error {
 	// get live watched channels from database
 	liveWatchedChannels, err := s.Store.Client.Live.Query().Where(live.WatchLive(true)).WithChannel().WithCategories().WithTitleRegex(func(ltrq *ent.LiveTitleRegexQuery) {
 		ltrq.Where(livetitleregex.ApplyToVideosEQ(false))
-	}).All(context.Background())
+	}).All(ctx)
 	if err != nil {
-		log.Error().Err(err).Msg("error getting live watched channels")
+		return fmt.Errorf("query live watches: %w", err)
 	}
-	if len(liveWatchedChannels) == 0 {
-		log.Debug().Msg("no live watched channels")
+	var twitch, kick []*ent.Live
+	for _, watch := range liveWatchedChannels {
+		if watch.Edges.Channel.Platform == utils.PlatformKick {
+			kick = append(kick, watch)
+		} else {
+			twitch = append(twitch, watch)
+		}
+	}
+	// Each provider can start captures while the other is still polling.
+	var wg sync.WaitGroup
+	if len(kick) > 0 {
+		wg.Go(func() {
+			streams, failed := s.checkKickLiveStreams(ctx, kick)
+			s.processLiveStreams(ctx, kick, streams, failed)
+		})
+	}
+	defer wg.Wait()
+	if len(twitch) == 0 {
 		return nil
 	}
+	if s.PlatformTwitch == nil {
+		return errors.New("twitch platform is not configured")
+	}
+	return s.checkTwitchLiveStreams(ctx, twitch)
+}
 
+func (s *Service) checkTwitchLiveStreams(ctx context.Context, liveWatchedChannels []*ent.Live) error {
 	// split into 99 channels per requests to avoid 100 channel limit
 	var liveWatchedChannelsSplit [][]*ent.Live
 	for i := 0; i < len(liveWatchedChannels); i += 99 {
@@ -343,9 +384,6 @@ func (s *Service) Check(ctx context.Context) error {
 	for _, lwc := range liveWatchedChannelsSplit {
 		channelIDs := make([]string, 0, len(lwc))
 		for _, lwc := range lwc {
-			if lwc.Edges.Channel.Platform == utils.PlatformKick {
-				continue
-			}
 			if lwc.Edges.Channel.ExtID == "" {
 				log.Warn().
 					Str("channel_id", lwc.Edges.Channel.ID.String()).
@@ -372,26 +410,22 @@ func (s *Service) Check(ctx context.Context) error {
 		streams = append(streams, twitchStreams...)
 	}
 
-	kickStreams, kickLookupFailed := s.checkKickLiveStreams(ctx, liveWatchedChannels)
+	s.processLiveStreams(ctx, liveWatchedChannels, streams, nil)
+	return nil
+}
 
-	// check if live stream is online
+func (s *Service) processLiveStreams(ctx context.Context, liveWatchedChannels []*ent.Live, streams []platform.LiveStreamInfo, failed map[uuid.UUID]bool) {
 OUTER:
 	for _, lwc := range liveWatchedChannels {
 		// A failed Kick lookup is not evidence the channel went offline.
-		if kickLookupFailed[lwc.ID] {
+		if failed[lwc.ID] {
 			continue
 		}
 		channelPlatform := lwc.Edges.Channel.Platform
 		if channelPlatform == "" {
 			channelPlatform = utils.PlatformTwitch
 		}
-		// Check if LWC is in twitchStreams.Data
-		// Logins and IDs are only unique within a platform.
-		platformStreams := streams
-		if channelPlatform == utils.PlatformKick {
-			platformStreams = kickStreams
-		}
-		stream := channelInLiveStreamInfo(lwc.Edges.Channel.ExtID, platformStreams)
+		stream := channelInLiveStreamInfo(lwc.Edges.Channel.ExtID, streams)
 		if len(stream.ID) > 0 {
 			// Build map of channel watched categories
 			watchedChannelCategories := make(map[string]struct{}, len(lwc.Edges.Categories))
@@ -426,7 +460,7 @@ OUTER:
 			}
 
 			// Run chapter update, this needs to be done before additional checks to cover the case where a stream is being archived but fails restriction checks
-			err = s.updateLiveStreamArchiveChapter(stream, channelPlatform)
+			err := s.updateLiveStreamArchiveChapter(stream, channelPlatform)
 			if err != nil {
 				log.Error().Err(err).Msg("error updating live stream archive chapter")
 			}
@@ -489,10 +523,11 @@ OUTER:
 
 				// Archive stream
 				_, err = s.ArchiveService.ArchiveLivestream(ctx, archive.ArchiveVideoInput{
-					ChannelId:   lwc.Edges.Channel.ID,
-					Quality:     utils.VodQuality(lwc.Resolution),
-					ArchiveChat: lwc.ArchiveChat,
-					RenderChat:  lwc.RenderChat,
+					VerifiedLiveStreamID: stream.ID,
+					ChannelId:            lwc.Edges.Channel.ID,
+					Quality:              utils.VodQuality(lwc.Resolution),
+					ArchiveChat:          lwc.ArchiveChat,
+					RenderChat:           lwc.RenderChat,
 				})
 				if errors.Is(err, archive.ErrActiveLiveArchive) {
 					log.Debug().Str("stream_id", stream.ID).Msg("stream already has an active archive")
@@ -503,7 +538,7 @@ OUTER:
 					continue OUTER
 				}
 				if err != nil {
-					log.Error().Err(err).Msg("error archiving twitch livestream")
+					log.Error().Err(err).Msg("error archiving livestream")
 					continue
 				}
 
@@ -558,7 +593,6 @@ OUTER:
 			}
 		}
 	}
-	return nil
 }
 
 // channelInLiveStreamInfo searches for a string in a slice of LiveStreamInfo and returns the first match.

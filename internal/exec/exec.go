@@ -13,6 +13,7 @@ import (
 	osExec "os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -123,6 +124,19 @@ func appendFFmpegLiveOutputStreamArgs(args []string, audioOnly bool) []string {
 		"-ignore_unknown",
 		"-c", "copy",
 	)
+}
+
+func liveCaptureQuality(target string, qualities []string, isKick bool) (string, bool) {
+	quality := utils.SelectClosestQuality(target, qualities)
+	if quality == "audio" {
+		quality = "audio_only"
+	}
+	audioOnly := quality == "audio_only"
+	// Kick may only publish muxed renditions. Map just the audio from the smallest one.
+	if isKick && audioOnly && !slices.Contains(qualities, quality) {
+		quality = utils.SelectClosestQuality("160p", qualities)
+	}
+	return quality, audioOnly
 }
 
 // buildLiveHlsCaptureFFmpegArgs returns ffmpeg args for live HLS (fmp4) capture.
@@ -405,14 +419,8 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 		log.Debug().Str("quality", b).Str("quality_uri", a).Msg("quality uri")
 	}
 
-	closestQuality := utils.SelectClosestQuality(video.Resolution, qualities)
-	log.Info().Str("requested_quality", video.Resolution).Msgf("selected closest quality %s", closestQuality)
-
-	if closestQuality == "audio" {
-		closestQuality = "audio_only"
-	}
-
-	audioOnly := closestQuality == "audio_only"
+	closestQuality, audioOnly := liveCaptureQuality(video.Resolution, qualities, isKick)
+	log.Info().Str("requested_quality", video.Resolution).Str("input_quality", closestQuality).Bool("audio_only", audioOnly).Msg("selected live rendition")
 
 	// Live temp capture is HLS (fmp4); MP4 is exported later if configured.
 	if err := utils.CreateDirectory(video.TmpVideoHlsPath); err != nil {

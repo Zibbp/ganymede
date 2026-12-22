@@ -269,6 +269,24 @@ func (w *DownloadTumbnailsWorker) Timeout(job *river.Job[DownloadThumbnailArgs])
 // one-minute job timeout.
 const kickThumbnailTimeout = 15 * time.Second
 
+func liveThumbnailURL(ctx context.Context, provider platform.Platform, ch *ent.Channel) (string, error) {
+	if ch.Platform == utils.PlatformKick {
+		lookupCtx, cancel := context.WithTimeout(ctx, kickThumbnailTimeout)
+		defer cancel()
+		info, err := provider.GetLiveStream(lookupCtx, channelLogin(ch))
+		if err != nil {
+			log.Warn().Err(err).Str("channel", ch.Name).Msg("skipping optional Kick thumbnail")
+			return "", ctx.Err()
+		}
+		return info.ThumbnailURL, nil
+	}
+	info, err := provider.GetLiveStream(ctx, channelLogin(ch))
+	if err != nil {
+		return "", err
+	}
+	return info.ThumbnailURL, nil
+}
+
 type DownloadTumbnailsWorker struct {
 	river.WorkerDefaults[DownloadThumbnailArgs]
 }
@@ -306,11 +324,10 @@ func (w DownloadTumbnailsWorker) Work(ctx context.Context, job *river.Job[Downlo
 
 	// create the correct URL for each thumbnail type
 	if dbItems.Queue.LiveArchive {
-		info, err := platformService.GetLiveStream(ctx, channelLogin(&dbItems.Channel))
+		thumbnailUrl, err = liveThumbnailURL(ctx, platformService, &dbItems.Channel)
 		if err != nil {
 			return err
 		}
-		thumbnailUrl = info.ThumbnailURL
 		fullResThumbnailUrl = replaceThumbnailPlaceholders(thumbnailUrl, "1920", "1080", dbItems.Queue.LiveArchive)
 		webResThumbnailUrl = replaceThumbnailPlaceholders(thumbnailUrl, "640", "360", dbItems.Queue.LiveArchive)
 
