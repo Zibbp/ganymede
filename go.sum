@@ -247,8 +247,8 @@ github.com/riverqueue/river v0.51.3 h1:m6Kdzi0aaAbhVlLjKBsPwuxrm2GKqTRKwKJeoNHKn
 github.com/riverqueue/river v0.51.3/go.mod h1:lLHIkj7fVnWUrcJhyZFZLeIOeN//PJEm/1D+gnTtZcc=
 github.com/riverqueue/river/riverdriver v0.51.3 h1:sbJ4GxSjnC/YHVYNfFx8/APBMCFhoOWE+FeWWP83mFo=
 github.com/riverqueue/river/riverdriver v0.51.3/go.mod h1:dI4Ve4OqZu9Oiwoe18n2cYQ28YV2nm1yvwi1uzt9X7c=
-github.com/riverqueue/river/riverdriver/riverdatabasesql v0.51.2 h1:R4ORQZp2Roh48A1DxHKAGx7/Spwyxpx74fYn/unDnd4=
-github.com/riverqueue/river/riverdriver/riverdatabasesql v0.51.2/go.mod h1:1qituThN4Gdm96YQ/uDNEyz2EYAJqnTiGS3xxUsENWc=
+github.com/riverqueue/river/riverdriver/riverdatabasesql v0.51.3 h1:PyCg9wRXh48f9ZIhEqZqh12nFoLmWiJVhcH/S8NFXak=
+github.com/riverqueue/river/riverdriver/riverdatabasesql v0.51.3/go.mod h1:22Ad3+f7lH7cW1dFYSAg1cHPOGREyNFOgC1dXKFob60=
 github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.3 h1:6/4xmVn1jNyEfiabP02UlTjWP1UL8zv9d7inHZdEkCs=
 github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.3/go.mod h1:8LUZMkwyEAx3fY4xDyH8Fw6vERDxHy9GPdazaOeVev0=
 github.com/riverqueue/river/riverdriver/riversqlite v0.51.2 h1:HNpYvgh0FlRSqD3B+hWDnJ5TySrJYKdZXZUKokJKV1g=
