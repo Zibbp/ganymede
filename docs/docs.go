@@ -5443,12 +5443,14 @@ const docTemplate = `{
                             "type": "boolean"
                         },
                         "temp_dir_critical_threshold_gb": {
-                            "description": "Hard stop threshold in GB.",
-                            "type": "integer"
+                            "description": "Stop live captures one at a time below this much free space (GB) plus the reserve for video conversions.",
+                            "type": "integer",
+                            "minimum": 0
                         },
                         "temp_dir_warning_threshold_gb": {
-                            "description": "New archives are paused at or below the warning threshold so\nin-flight work can drain. Live captures are stopped at or below\nthe critical threshold to avoid corrupting them on a full disk.",
-                            "type": "integer"
+                            "description": "Pause new archives below this much free space (GB).",
+                            "type": "integer",
+                            "minimum": 0
                         }
                     }
                 },

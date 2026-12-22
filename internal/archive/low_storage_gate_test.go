@@ -17,6 +17,8 @@ type staticStorageChecker struct{ status storage.Status }
 
 func (c staticStorageChecker) Check(context.Context) (storage.Status, error) { return c.status, nil }
 
+func (c staticStorageChecker) Refresh(context.Context) (storage.Status, error) { return c.status, nil }
+
 // TestArchiveLowStorageGate verifies new archives are rejected with
 // ErrTempDirLowSpace and no records are created.
 func TestArchiveLowStorageGate(t *testing.T) {

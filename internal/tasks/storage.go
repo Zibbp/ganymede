@@ -2,15 +2,18 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/internal/notification"
 	"github.com/zibbp/ganymede/internal/storage"
 	tasks_shared "github.com/zibbp/ganymede/internal/tasks/shared"
@@ -39,7 +42,7 @@ func (w *StorageWatchdogWorker) Timeout(job *river.Job[StorageWatchdogArgs]) tim
 }
 
 // StorageWatchdogWorker watches temp-directory free space. It notifies once
-// per state change and stops live captures when space gets critical.
+// per state change and stops at most one live capture per pass while space is critical.
 type StorageWatchdogWorker struct {
 	river.WorkerDefaults[StorageWatchdogArgs]
 
@@ -62,18 +65,18 @@ func (w *StorageWatchdogWorker) Work(ctx context.Context, job *river.Job[Storage
 	if err != nil {
 		return err
 	}
-	status, _ := checker.Check(ctx)
+	status, _ := checker.Refresh(ctx)
 
 	w.mu.Lock()
 	previous := w.lastSeen
 	w.lastSeen = lastSeenUpdate(previous, status.State)
 	w.mu.Unlock()
 
-	// Stop captures on every pass while space is critical so a failed
+	// Stop at most one capture on every pass while space is critical. A failed
 	// cancel or a newly started capture is caught on the next run.
 	if status.State == storage.StateCritical {
-		if err := w.stopRunningLiveCaptures(ctx, logger); err != nil {
-			logger.Error().Err(err).Msg("error stopping live captures for critical storage state")
+		if err := stopLiveCapture(ctx, river.ClientFromContext[pgx.Tx](ctx), logger, status); err != nil {
+			logger.Error().Err(err).Msg("error stopping live capture for critical storage state")
 		}
 	}
 
@@ -85,14 +88,13 @@ func (w *StorageWatchdogWorker) Work(ctx context.Context, job *river.Job[Storage
 		return nil
 	}
 
-	freeGiB := float64(status.FreeBytes) / (1024 * 1024 * 1024)
 	switch status.State {
 	case storage.StateWarning:
-		logger.Warn().Int64("free_bytes", status.FreeBytes).Msg("temp directory low on space; new archives are paused")
-		w.sendWarning(ctx, fmt.Sprintf("temp directory is low on space (%.1fGiB free); new archives are paused until space is available", freeGiB), status)
+		logger.Warn().Int64("free_bytes", status.FreeBytes).Int64("reserved_bytes", status.Workload.ReservedBytes()).Msg("temp directory low on space; new archives are paused")
+		w.sendWarning(ctx, fmt.Sprintf("temp directory is low on space (%s); new archives are paused until space is available", status.SpaceSummary()), status)
 	case storage.StateCritical:
-		logger.Error().Int64("free_bytes", status.FreeBytes).Msg("temp directory critically low on space; stopping live captures and pausing new archives")
-		w.sendWarning(ctx, fmt.Sprintf("temp directory is critically low on space (%.1fGiB free); live captures are being stopped and new archives are paused", freeGiB), status)
+		logger.Error().Int64("free_bytes", status.FreeBytes).Int64("reserved_bytes", status.Workload.ReservedBytes()).Msg("temp directory critically low on space; stopping live captures one at a time and pausing new archives")
+		w.sendWarning(ctx, fmt.Sprintf("temp directory is critically low on space (%s); live captures are stopped one at a time, video conversions wait until they fit, and new archives are paused", status.SpaceSummary()), status)
 	case storage.StateOK:
 		logger.Info().Msg("temp directory storage recovered; new archives can start")
 		w.sendWarning(ctx, "temp directory storage has recovered; new archives can start", status)
@@ -147,28 +149,76 @@ func (w *StorageWatchdogWorker) sendWarning(ctx context.Context, message string,
 	}()
 }
 
-// stopRunningLiveCaptures cancels running live video download jobs. The
-// live workers save the partial video and finish the archive themselves.
-func (w *StorageWatchdogWorker) stopRunningLiveCaptures(ctx context.Context, logger zerolog.Logger) error {
-	riverClient := river.ClientFromContext[pgx.Tx](ctx)
-	params := river.NewJobListParams().States(rivertype.JobStateRunning).
-		Kinds(string(utils.TaskDownloadLiveVideo)).First(500)
-	stopped := 0
-	if err := forEachJobPage(ctx, riverClient, params, func(job *rivertype.JobRow) error {
-		if !utils.Contains(job.Tags, archive_tag) {
+// stopLiveCapture cancels at most one running live video download job. The live
+// worker saves the partial video and finishes the archive itself.
+func stopLiveCapture(ctx context.Context, riverClient *river.Client[pgx.Tx], logger zerolog.Logger, status storage.Status) error {
+	capture, ok := status.CaptureToStop()
+	if !ok {
+		return nil
+	}
+
+	// Re-read the job so a capture that ended or was stopped since the reading
+	// is not canceled again.
+	job, err := riverClient.JobGet(ctx, capture.JobID)
+	if err != nil {
+		if errors.Is(err, rivertype.ErrNotFound) {
 			return nil
 		}
-		if _, err := riverClient.JobCancel(ctx, job.ID); err != nil {
-			return fmt.Errorf("cancel live capture job %d: %w", job.ID, err)
-		}
-		stopped++
-		logger.Info().Int64("job_id", job.ID).Msg("stopping live capture due to critical temp storage")
-		return nil
-	}); err != nil {
+		return fmt.Errorf("get live capture job %d: %w", capture.JobID, err)
+	}
+	cancelAttemptedAt, err := archiveJobCancellationAttemptedAt(job)
+	if err != nil {
 		return err
 	}
-	if stopped > 0 {
-		logger.Info().Int("stopped", stopped).Msg("stopped live captures due to critical temp storage")
+	if job.State != rivertype.JobStateRunning || !cancelAttemptedAt.IsZero() {
+		return nil
 	}
+
+	if _, err := riverClient.JobCancel(ctx, capture.JobID); err != nil {
+		return fmt.Errorf("cancel live capture job %d: %w", capture.JobID, err)
+	}
+	logger.Warn().
+		Int64("job_id", capture.JobID).
+		Str("queue_id", capture.QueueID.String()).
+		Str("capture_size", storage.FormatGiB(capture.SizeBytes)).
+		Str("space", status.SpaceSummary()).
+		Msg("stopping live capture due to critical temp storage")
 	return nil
+}
+
+// ///////////////////////////////
+// Temp space for conversions //
+// ///////////////////////////////
+
+const conversionWaitInterval = time.Minute
+
+// conversionStart keeps two conversions from claiming the same free space: the
+// next check must see the running status set by the previous one.
+var conversionStart sync.Mutex
+
+// startVideoConversion marks the conversion of a queue item as running once its
+// output fits into the temp directory next to the running conversions. Until
+// then the job is snoozed and the archive stays finalizing.
+func startVideoConversion(ctx context.Context, client *ent.Client, queueID uuid.UUID) error {
+	conversionStart.Lock()
+	defer conversionStart.Unlock()
+
+	if checker, err := storageCheckerFromContext(ctx); err == nil {
+		// A job that is retried after a crash can still be marked as running,
+		// but its earlier output is not reused.
+		if err := setQueueStatus(ctx, client, QueueStatusInput{Status: utils.Pending, QueueId: queueID, Task: utils.TaskPostProcessVideo}); err != nil {
+			return err
+		}
+		status, _ := checker.Refresh(ctx)
+		if required, fits := status.ConversionFits(queueID); !fits {
+			log.Warn().
+				Str("queue_id", queueID.String()).
+				Str("free", storage.FormatGiB(status.FreeBytes)).
+				Str("required", storage.FormatGiB(required)).
+				Str("retry_in", conversionWaitInterval.String()).
+				Msg("not enough free space in the temp directory for the video conversion; waiting")
+			return river.JobSnooze(conversionWaitInterval)
+		}
+	}
+	return setQueueStatus(ctx, client, QueueStatusInput{Status: utils.Running, QueueId: queueID, Task: utils.TaskPostProcessVideo})
 }

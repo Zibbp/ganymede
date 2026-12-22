@@ -263,3 +263,5 @@ func TestGate(t *testing.T) {
 type staticChecker struct{ status Status }
 
 func (c staticChecker) Check(context.Context) (Status, error) { return c.status, nil }
+
+func (c staticChecker) Refresh(context.Context) (Status, error) { return c.status, nil }
