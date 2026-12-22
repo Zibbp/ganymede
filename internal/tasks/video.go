@@ -164,13 +164,8 @@ func (w PostProcessVideoWorker) Work(ctx context.Context, job *river.Job[PostPro
 		return err
 	}
 
-	// set queue status to running
-	err = setQueueStatus(ctx, store.Client, QueueStatusInput{
-		Status:  utils.Running,
-		QueueId: job.Args.Input.QueueId,
-		Task:    utils.TaskPostProcessVideo,
-	})
-	if err != nil {
+	// set queue status to running once the output fits into the temp directory
+	if err := startVideoConversion(ctx, store.Client, job.Args.Input.QueueId); err != nil {
 		return err
 	}
 

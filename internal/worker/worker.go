@@ -79,7 +79,7 @@ func SetupWorker(ctx context.Context) (*tasks_worker.RiverWorkerClient, error) {
 	queueService := queue.NewService(db, vodService, channelService, riverClient)
 	blockedVodsService := blocked.NewService(db)
 	notificationService := notification.NewService(db)
-	storageChecker := storage.NewService()
+	storageChecker := storage.NewService(db.Client, riverClient)
 	archiveService := archive.NewService(db, channelService, vodService, queueService, blockedVodsService, riverClient, platformTwitch, storageChecker)
 	liveService := live.NewService(db, archiveService, platformTwitch, chapterService, queueService, notificationService)
 

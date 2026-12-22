@@ -145,7 +145,7 @@ func SetupApplication(ctx context.Context) (*Application, error) {
 	queueService := queue.NewService(db, vodService, channelService, riverClient)
 	blockedVodService := blocked.NewService(db)
 	notificationService := notification.NewService(db)
-	storageChecker := storage.NewService()
+	storageChecker := storage.NewService(db.Client, riverClient)
 
 	// Migrate legacy config.json notifications to database (idempotent)
 	if legacyNotif := config.ReadLegacyNotifications(); legacyNotif != nil {
