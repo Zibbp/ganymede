@@ -233,6 +233,7 @@ func appendMediaTimestampArgs(args []string, starts []mediaStreamStart, normaliz
 func GetFfprobeData(ctx context.Context, path string) (map[string]interface{}, error) {
 	cmd := osExec.CommandContext(ctx, "ffprobe",
 		"-hide_banner", "-v", "quiet",
+		"-protocol_whitelist", "file,pipe",
 		"-print_format", "json",
 		"-show_format", "-show_streams", path,
 	)

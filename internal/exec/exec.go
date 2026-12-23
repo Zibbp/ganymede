@@ -1334,7 +1334,7 @@ func GenerateStaticThumbnail(ctx context.Context, videoPath string, position int
 	log.Info().Str("videoPath", videoPath).Str("position", strconv.Itoa(position)).Str("thumbnailPath", thumbnailPath).Str("resolution", resolution).Msg("generating static thumbnail")
 	// placing -ss 1 before the input is faster
 	// https://stackoverflow.com/questions/27568254/how-to-extract-1-screenshot-for-a-video-with-ffmpeg-at-a-given-time
-	ffmpegArgs := []string{"-y", "-hide_banner", "-ss", strconv.Itoa(position), "-i", videoPath, "-vframes", "1", "-update", "1"}
+	ffmpegArgs := []string{"-y", "-hide_banner", "-protocol_whitelist", "file,pipe", "-ss", strconv.Itoa(position), "-i", videoPath, "-vframes", "1", "-update", "1"}
 	if resolution != "" {
 		ffmpegArgs = append(ffmpegArgs, "-s", resolution)
 	}

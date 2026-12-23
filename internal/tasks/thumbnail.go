@@ -14,6 +14,7 @@ import (
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/storagetemplate"
+	"github.com/zibbp/ganymede/internal/utils"
 )
 
 type GenerateStaticThumbnailArgs struct {
@@ -51,6 +52,17 @@ func (w GenerateStaticThubmnailWorker) Work(ctx context.Context, job *river.Job[
 	video, err := store.Client.Vod.Get(ctx, videoUUID)
 	if err != nil {
 		return err
+	}
+
+	env := config.GetEnvConfig()
+	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid video path: %w", err)
+	}
+	if err := utils.ValidatePathWithinRoots(video.ThumbnailPath, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid thumbnail path: %w", err)
+	}
+	if err := utils.ValidatePathWithinRoots(video.WebThumbnailPath, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid web thumbnail path: %w", err)
 	}
 
 	// get random time
@@ -119,6 +131,15 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 
 	env := config.GetEnvConfig()
 
+	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid video path: %w", err)
+	}
+	if video.ThumbnailPath != "" {
+		if err := utils.ValidatePathWithinRoots(video.ThumbnailPath, env.VideosDir); err != nil {
+			return fmt.Errorf("invalid thumbnail path: %w", err)
+		}
+	}
+
 	// Create temp directory
 	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
 	if err != nil {
@@ -144,6 +165,9 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 			channelFolderName = channel.Name
 		}
 		rootVideoPath = fmt.Sprintf("%s/%s/%s", env.VideosDir, channelFolderName, video.FolderName)
+	}
+	if err := utils.ValidatePathWithinRoots(rootVideoPath, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid video directory: %w", err)
 	}
 	spritesDirectory := fmt.Sprintf("%s/sprites", rootVideoPath)
 

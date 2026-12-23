@@ -54,6 +54,7 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 		// Try fast method: seek to time and select I-frame
 		argsSelect := []string{
 			"-hide_banner", "-an",
+			"-protocol_whitelist", "file,pipe",
 			"-ss", strconv.Itoa(t),
 			"-i", config.Video,
 			"-frames:v", "1",
@@ -82,6 +83,7 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 		// Fallback method
 		argsFallback := []string{
 			"-hide_banner", "-an",
+			"-protocol_whitelist", "file,pipe",
 			"-ss", strconv.Itoa(t),
 			"-i", config.Video,
 			"-vframes", "1",
