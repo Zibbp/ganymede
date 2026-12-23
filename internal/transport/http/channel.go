@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -28,7 +29,7 @@ type CreateChannelRequest struct {
 	DisplayName   string `json:"display_name" validate:"required,min=2,max=50"`
 	ImagePath     string `json:"image_path" validate:"required,min=3"`
 	Retention     bool   `json:"retention"`
-	RetentionDays int64  `json:"retention_days"`
+	RetentionDays int64  `json:"retention_days" validate:"min=0"`
 }
 
 // CreateChannel godoc
@@ -52,6 +53,9 @@ func (h *Handler) CreateChannel(c echo.Context) error {
 	if err := c.Validate(ccr); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
+	if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
+	}
 
 	if ccr.ExternalID == "" {
 		// generate random id - doesn't need to be a uuid
@@ -67,6 +71,9 @@ func (h *Handler) CreateChannel(c echo.Context) error {
 
 	cha, err := h.Service.ChannelService.CreateChannel(ccDto)
 	if err != nil {
+		if errors.Is(err, channel.ErrInvalidRetentionDays) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 
@@ -180,6 +187,9 @@ func (h *Handler) UpdateChannel(c echo.Context) error {
 	if err := c.Validate(ccr); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
+	if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
+	}
 
 	ccDto := channel.Channel{
 		Name:          ccr.Name,
@@ -191,6 +201,9 @@ func (h *Handler) UpdateChannel(c echo.Context) error {
 
 	cha, err := h.Service.ChannelService.UpdateChannel(cUUID, ccDto)
 	if err != nil {
+		if errors.Is(err, channel.ErrInvalidRetentionDays) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		if err.Error() == "channel not found" {
 			return ErrorResponse(c, http.StatusNotFound, err.Error())
 		}

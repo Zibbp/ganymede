@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -38,7 +39,25 @@ type Channel struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+// ErrInvalidRetentionDays indicates an invalid channel retention setting.
+var ErrInvalidRetentionDays = errors.New("invalid retention_days")
+
+// ValidateRetention rejects negative retention periods and requires at least
+// one day when retention is enabled.
+func ValidateRetention(retention bool, days int64) error {
+	if days < 0 {
+		return fmt.Errorf("%w: must not be negative", ErrInvalidRetentionDays)
+	}
+	if retention && days < 1 {
+		return fmt.Errorf("%w: must be at least 1 when retention is enabled", ErrInvalidRetentionDays)
+	}
+	return nil
+}
+
 func (s *Service) CreateChannel(channelDto Channel) (*ent.Channel, error) {
+	if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
+		return nil, err
+	}
 
 	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).Save(context.Background())
 	if err != nil {
@@ -120,6 +139,9 @@ func (s *Service) DeleteChannel(channelID uuid.UUID) error {
 }
 
 func (s *Service) UpdateChannel(cId uuid.UUID, channelDto Channel) (*ent.Channel, error) {
+	if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
+		return nil, err
+	}
 	cha, err := s.Store.Client.Channel.UpdateOneID(cId).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
 	if err != nil {
 		// if channel not found
