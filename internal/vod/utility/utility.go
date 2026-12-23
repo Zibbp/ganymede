@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -14,6 +12,7 @@ import (
 	entChapter "github.com/zibbp/ganymede/ent/chapter"
 	entMutedSegment "github.com/zibbp/ganymede/ent/mutedsegment"
 	"github.com/zibbp/ganymede/ent/vod"
+	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/utils"
 )
@@ -54,57 +53,36 @@ func DeleteVod(ctx context.Context, store *database.Database, vodID uuid.UUID, d
 	if deleteFiles {
 		log.Info().Msgf("deleting files for vod %s", v.ID)
 
-		// Use the videopath for standard videos
-		// If HLS video use the path of the HLS directory
-		videoPath := v.VideoPath
-		if v.VideoHlsPath != "" {
-			videoPath = v.VideoHlsPath
+		env := config.GetEnvConfig()
+		targets, err := resolveDeleteTargets(v, env)
+		if err != nil {
+			log.Warn().Err(err).Str("video_id", v.ID.String()).Msg("refusing to delete video files")
+			return err
 		}
 
-		path := filepath.Dir(filepath.Clean(videoPath))
+		log.Info().Msgf("deleting directory %s", targets.videoDirectory)
 
-		// Make sure FolderName is present in the path before deleting
-		// This is to prevent accidental deletion of unrelated directories
-		if v.FolderName != "" {
-			if !strings.Contains(path, v.FolderName) {
-				log.Warn().Msgf("video folder_name not found in path, cowardly refusing to delete: %s. Delete video without deleting files then manually delete directory", path)
-				return fmt.Errorf("video folder_name not found in path, cowardly refusing to delete: %s. Delete video without deleting files then manually delete directory", path)
-			}
-		}
-
-		log.Info().Msgf("deleting directory %s", path)
-
-		if err := utils.DeleteDirectory(path); err != nil {
+		if err := utils.DeleteDirectory(targets.videoDirectory); err != nil {
 			log.Error().Err(err).Msg("error deleting directory")
 			return fmt.Errorf("error deleting directory: %v", err)
 		}
 
 		// attempt to delete temp files
-		tempFiles := []string{
-			v.TmpVideoDownloadPath,
-			v.TmpVideoConvertPath,
-			v.TmpChatDownloadPath,
-			v.TmpChatRenderPath,
-			v.TmpLiveChatConvertPath,
-			v.TmpLiveChatDownloadPath,
-		}
-		for _, path := range tempFiles {
-			if path != "" {
-				err := utils.DeleteFile(path)
-				if err != nil {
-					if errors.Is(err, os.ErrNotExist) {
-						log.Debug().Msgf("temp file %s does not exist", path)
-					} else {
-						return err
-					}
+		for _, path := range targets.tempFiles {
+			err := utils.DeleteFile(path)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					log.Debug().Msgf("temp file %s does not exist", path)
+				} else {
+					return err
 				}
 			}
 		}
-		if v.TmpVideoHlsPath != "" {
-			err := utils.DeleteDirectory(v.TmpVideoHlsPath)
+		if targets.tempHLSDirectory != "" {
+			err := utils.DeleteDirectory(targets.tempHLSDirectory)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
-					log.Debug().Msgf("temp directory %s does not exist", v.TmpVideoHlsPath)
+					log.Debug().Msgf("temp directory %s does not exist", targets.tempHLSDirectory)
 				} else {
 					return err
 				}
