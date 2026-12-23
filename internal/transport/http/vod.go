@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -152,6 +153,9 @@ func (h *Handler) CreateVod(c echo.Context) error {
 
 	v, err := h.Service.VodService.CreateVod(cvrDto, cUUID)
 	if err != nil {
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 	return SuccessResponse(c, v, "video created")
@@ -391,6 +395,9 @@ func (h *Handler) UpdateVod(c echo.Context) error {
 
 	v, err := h.Service.VodService.UpdateVod(c, vID, cvrDto, cUUID)
 	if err != nil {
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		if err.Error() == "vod not found" {
 			return ErrorResponse(c, http.StatusNotFound, err.Error())
 		}
@@ -1006,6 +1013,11 @@ func (h *Handler) GetFFprobe(c echo.Context) error {
 	video, err := h.Service.VodService.GetVod(c.Request().Context(), vID, false, false, false, false)
 	if err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
+	}
+
+	env := config.GetEnvConfig()
+	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 
 	data, err := exec.GetFfprobeData(c.Request().Context(), video.VideoPath)
