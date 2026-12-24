@@ -37,6 +37,11 @@ func TestCreateVodSerializesOverlappingArchiveRoots(t *testing.T) {
 	channelA := client.Channel.Create().SetName("channel_a").SetDisplayName("A").SetImagePath("").SaveX(ctx)
 	channelB := client.Channel.Create().SetName("channel_b").SetDisplayName("B").SetImagePath("").SaveX(ctx)
 
+	symlinkTargetRoot := filepath.Join(videosDir, "channel_b", "real", "folder")
+	require.NoError(t, os.MkdirAll(symlinkTargetRoot, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(videosDir, "channel_a"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(videosDir, "channel_b", "real"), filepath.Join(videosDir, "channel_a", "alias")))
+
 	for _, roots := range [][2]string{
 		{
 			filepath.Join(videosDir, "channel_a", "shared-root"),
@@ -45,6 +50,10 @@ func TestCreateVodSerializesOverlappingArchiveRoots(t *testing.T) {
 		{
 			filepath.Join(videosDir, "channel_a", "nested-parent"),
 			filepath.Join(videosDir, "channel_a", "nested-parent", "nested-child"),
+		},
+		{
+			filepath.Join(videosDir, "channel_a", "alias", "folder"),
+			filepath.Join(videosDir, "channel_b", "real", "folder"),
 		},
 	} {
 		rootA, rootB := roots[0], roots[1]
@@ -174,4 +183,77 @@ func TestDeleteVodRefusesSymlinkRedirectedDirectory(t *testing.T) {
 	require.NoError(t, statErr, "alias deletion must not remove the real archive files")
 	_, queryErr := client.Vod.Get(ctx, v.ID)
 	require.NoError(t, queryErr, "vod row must remain after refused file deletion")
+}
+
+func TestCreateVodRejectsLegacyFinalArtifactPathInNewArchiveRoot(t *testing.T) {
+	ctx := t.Context()
+	videosDir := t.TempDir()
+	tempDir := t.TempDir()
+	t.Setenv("VIDEOS_DIR", videosDir)
+	t.Setenv("TEMP_DIR", tempDir)
+	t.Setenv("TWITCH_CLIENT_ID", "test")
+	t.Setenv("TWITCH_CLIENT_SECRET", "test")
+	db := pgtest.Open(t)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	require.NoError(t, client.Schema.Create(ctx))
+	store := &database.Database{SQLDB: db, Client: client}
+	service := vods.NewService(store, nil, nil)
+
+	channelA := client.Channel.Create().SetName("channel_a").SetDisplayName("A").SetImagePath("").SaveX(ctx)
+	channelB := client.Channel.Create().SetName("channel_b").SetDisplayName("B").SetImagePath("").SaveX(ctx)
+	client.Vod.Create().
+		SetChannel(channelA).
+		SetExtID("legacy").
+		SetTitle("Legacy").
+		SetWebThumbnailPath(filepath.Join(videosDir, "channel", "A", "web.jpg")).
+		SetVideoPath(filepath.Join(videosDir, "channel", "A", "video.mp4")).
+		SetChatPath(filepath.Join(videosDir, "channel", "B", "chat.json")).
+		SetFolderName("A").
+		SaveX(ctx)
+
+	_, err := service.CreateVod(vods.Vod{
+		ID:               uuid.New(),
+		ExtID:            "new",
+		Platform:         utils.PlatformTwitch,
+		Type:             utils.Archive,
+		Title:            "New",
+		WebThumbnailPath: filepath.Join(videosDir, "channel", "B", "new-web.jpg"),
+		VideoPath:        filepath.Join(videosDir, "channel", "B", "new.mp4"),
+	}, channelB.ID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, utils.ErrInvalidPath)
+}
+
+func TestDeleteVodAcceptsResolvedPathUnderSymlinkedVideosRoot(t *testing.T) {
+	ctx := t.Context()
+	realVideosDir := t.TempDir()
+	aliasVideosDir := filepath.Join(t.TempDir(), "videos-link")
+	require.NoError(t, os.Symlink(realVideosDir, aliasVideosDir))
+	tempDir := t.TempDir()
+	t.Setenv("VIDEOS_DIR", aliasVideosDir)
+	t.Setenv("TEMP_DIR", tempDir)
+	t.Setenv("TWITCH_CLIENT_ID", "test")
+	t.Setenv("TWITCH_CLIENT_SECRET", "test")
+
+	archiveDir := filepath.Join(realVideosDir, "channel", "folder")
+	require.NoError(t, os.MkdirAll(archiveDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(archiveDir, "video.mp4"), []byte("media"), 0o644))
+
+	db := pgtest.Open(t)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	require.NoError(t, client.Schema.Create(ctx))
+	store := &database.Database{SQLDB: db, Client: client}
+	channel := client.Channel.Create().SetName("channel").SetDisplayName("Channel").SetImagePath("").SaveX(ctx)
+	v := client.Vod.Create().
+		SetChannel(channel).
+		SetExtID("resolved-root").
+		SetTitle("Resolved Root").
+		SetWebThumbnailPath(filepath.Join(archiveDir, "web.jpg")).
+		SetVideoPath(filepath.Join(archiveDir, "video.mp4")).
+		SetFolderName("folder").
+		SaveX(ctx)
+
+	require.NoError(t, vods_utility.DeleteVod(ctx, store, v.ID, true))
+	_, err := os.Stat(archiveDir)
+	require.True(t, os.IsNotExist(err), "resolved archive directory should be deleted")
 }

@@ -10,6 +10,7 @@ import classes from "./Player.module.css"
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMounted } from '@/app/hooks/useMounted';
+import { useCredentialedVtt } from '@/app/hooks/useCredentialedVtt';
 import { env, envBool } from '@/app/lib/runtimeEnv';
 import dayjs from 'dayjs';
 import { useLocale, useTranslations } from 'next-intl';
@@ -234,6 +235,9 @@ const VideoPlayer = ({ video, ref }: Params) => {
     return `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/vod/${video.id}/thumbnails/vtt`;
   }, [video.status, video.id]);
 
+  const chapterVttUrl = useCredentialedVtt(chapterSrc);
+  const thumbnailsVttUrl = useCredentialedVtt(thumbnailsSrc);
+
   const noteBookmarks = useMemo(
     () => extractVideoNoteTimestamps(video.notes, video.id),
     [video.notes, video.id],
@@ -457,20 +461,20 @@ const VideoPlayer = ({ video, ref }: Params) => {
             >
               {isHls ? (
                 <HlsJsVideo {...mediaProps}>
-                  {chapterSrc && (
-                    <track kind="chapters" src={chapterSrc} default />
+                  {chapterVttUrl && (
+                    <track kind="chapters" src={chapterVttUrl} default />
                   )}
-                  {thumbnailsSrc && (
-                    <track kind="metadata" label="thumbnails" src={thumbnailsSrc} default />
+                  {thumbnailsVttUrl && (
+                    <track kind="metadata" label="thumbnails" src={thumbnailsVttUrl} default />
                   )}
                 </HlsJsVideo>
               ) : (
                 <Video {...mediaProps}>
-                  {chapterSrc && (
-                    <track kind="chapters" src={chapterSrc} default />
+                  {chapterVttUrl && (
+                    <track kind="chapters" src={chapterVttUrl} default />
                   )}
-                  {thumbnailsSrc && (
-                    <track kind="metadata" label="thumbnails" src={thumbnailsSrc} default />
+                  {thumbnailsVttUrl && (
+                    <track kind="metadata" label="thumbnails" src={thumbnailsVttUrl} default />
                   )}
                 </Video>
               )}

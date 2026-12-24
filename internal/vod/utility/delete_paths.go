@@ -93,6 +93,14 @@ func pathContainsFolderName(path, folderName string) bool {
 	return cleanPath == cleanFolder || strings.HasSuffix(cleanPath, string(os.PathSeparator)+cleanFolder)
 }
 
+func relativeWithinRoot(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
 func validateNoSymlinkRedirect(path, root string) error {
 	absPath, err := filepath.Abs(filepath.Clean(path))
 	if err != nil {
@@ -102,15 +110,18 @@ func validateNoSymlinkRedirect(path, root string) error {
 	if err != nil {
 		return fmt.Errorf("resolve delete root %q: %w", root, err)
 	}
-	rel, err := filepath.Rel(absRoot, absPath)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("%w: refusing to delete path outside root: %s", utils.ErrInvalidPath, path)
-	}
-	resolvedRoot, err := utils.ResolvePathWithSymlinks(absRoot)
+	resolvedRoot, err := utils.ResolvePathWithinRoots(absRoot, string(filepath.Separator))
 	if err != nil {
 		return fmt.Errorf("%w: cannot resolve delete root %q: %v", utils.ErrInvalidPath, root, err)
 	}
-	resolvedPath, err := utils.ResolvePathWithSymlinks(absPath)
+	rel, ok := relativeWithinRoot(absRoot, absPath)
+	if !ok {
+		rel, ok = relativeWithinRoot(resolvedRoot, absPath)
+	}
+	if !ok {
+		return fmt.Errorf("%w: refusing to delete path outside root: %s", utils.ErrInvalidPath, path)
+	}
+	resolvedPath, err := utils.ResolvePathWithinRoots(absPath, absRoot, resolvedRoot)
 	if err != nil {
 		return fmt.Errorf("%w: cannot resolve delete target %q: %v", utils.ErrInvalidPath, path, err)
 	}

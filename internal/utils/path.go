@@ -50,21 +50,32 @@ func ArchiveFolderNameFromRoot(archiveRoot, videosDir string) (string, error) {
 // inputs are rejected, as are paths that escape a root lexically or through a
 // symlink.
 func ValidatePathWithinRoots(path string, allowedRoots ...string) error {
+	_, err := resolveValidatedPathWithinRoots(path, allowedRoots...)
+	return err
+}
+
+// ResolvePathWithinRoots verifies path containment and returns the
+// symlink-resolved absolute path.
+func ResolvePathWithinRoots(path string, allowedRoots ...string) (string, error) {
+	return resolveValidatedPathWithinRoots(path, allowedRoots...)
+}
+
+func resolveValidatedPathWithinRoots(path string, allowedRoots ...string) (string, error) {
 	if path == "" {
-		return fmt.Errorf("%w: path is empty", ErrInvalidPath)
+		return "", fmt.Errorf("%w: path is empty", ErrInvalidPath)
 	}
 	if strings.Contains(path, "://") || pathSchemePrefix.MatchString(path) {
-		return fmt.Errorf("%w: %q is not a local file path", ErrInvalidPath, path)
+		return "", fmt.Errorf("%w: %q is not a local file path", ErrInvalidPath, path)
 	}
 	for _, component := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if component == ".." {
-			return fmt.Errorf("%w: %q contains a parent directory component", ErrInvalidPath, path)
+			return "", fmt.Errorf("%w: %q contains a parent directory component", ErrInvalidPath, path)
 		}
 	}
 
 	absPath, err := filepath.Abs(filepath.Clean(path))
 	if err != nil {
-		return fmt.Errorf("%w: cannot resolve %q: %v", ErrInvalidPath, path, err)
+		return "", fmt.Errorf("%w: cannot resolve %q: %v", ErrInvalidPath, path, err)
 	}
 
 	absRoots := make([]string, 0, len(allowedRoots))
@@ -74,19 +85,19 @@ func ValidatePathWithinRoots(path string, allowedRoots ...string) error {
 		}
 		absRoot, err := filepath.Abs(filepath.Clean(root))
 		if err != nil {
-			return fmt.Errorf("%w: cannot resolve allowed directory %q: %v", ErrInvalidPath, root, err)
+			return "", fmt.Errorf("%w: cannot resolve allowed directory %q: %v", ErrInvalidPath, root, err)
 		}
 		absRoots = append(absRoots, absRoot)
 	}
 	if len(absRoots) == 0 {
-		return fmt.Errorf("%w: no allowed directories configured", ErrInvalidPath)
+		return "", fmt.Errorf("%w: no allowed directories configured", ErrInvalidPath)
 	}
 
 	resolvedRoots := make([]string, 0, len(absRoots))
 	for _, root := range absRoots {
 		resolvedRoot, err := resolvePathWithSymlinks(root)
 		if err != nil {
-			return fmt.Errorf("%w: cannot resolve allowed directory %q: %v", ErrInvalidPath, root, err)
+			return "", fmt.Errorf("%w: cannot resolve allowed directory %q: %v", ErrInvalidPath, root, err)
 		}
 		resolvedRoots = append(resolvedRoots, resolvedRoot)
 	}
@@ -108,21 +119,21 @@ func ValidatePathWithinRoots(path string, allowedRoots ...string) error {
 		}
 	}
 	if !lexicalMatch {
-		return fmt.Errorf("%w: %q is outside allowed directories", ErrInvalidPath, path)
+		return "", fmt.Errorf("%w: %q is outside allowed directories", ErrInvalidPath, path)
 	}
 
 	resolvedPath, err := resolvePathWithSymlinks(absPath)
 	if err != nil {
-		return fmt.Errorf("%w: cannot resolve %q: %v", ErrInvalidPath, path, err)
+		return "", fmt.Errorf("%w: cannot resolve %q: %v", ErrInvalidPath, path, err)
 	}
 
 	for _, root := range resolvedRoots {
 		if isStrictlyWithin(root, resolvedPath) {
-			return nil
+			return resolvedPath, nil
 		}
 	}
 
-	return fmt.Errorf("%w: %q resolves outside allowed directories", ErrInvalidPath, path)
+	return "", fmt.Errorf("%w: %q resolves outside allowed directories", ErrInvalidPath, path)
 }
 
 func isStrictlyWithin(root, path string) bool {
@@ -131,12 +142,6 @@ func isStrictlyWithin(root, path string) bool {
 		return false
 	}
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
-// ResolvePathWithSymlinks resolves symlinks for the deepest existing ancestor
-// of path and appends any remaining components.
-func ResolvePathWithSymlinks(path string) (string, error) {
-	return resolvePathWithSymlinks(path)
 }
 
 // resolvePathWithSymlinks resolves symlinks for the deepest existing ancestor

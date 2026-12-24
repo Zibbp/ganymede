@@ -360,36 +360,85 @@ func checkVodPathConflicts(ctx context.Context, client *ent.Client, vodID uuid.U
 		return err
 	}
 	root = filepath.Clean(root)
-	resolvedRoot, err := utils.ResolvePathWithSymlinks(root)
+	env := config.GetEnvConfig()
+	resolvedRoot, err := utils.ResolvePathWithinRoots(root, env.VideosDir)
 	if err != nil {
-		return fmt.Errorf("%w: cannot resolve archive directory %q: %v", utils.ErrInvalidPath, root, err)
+		return fmt.Errorf("resolve archive directory %q: %w", root, err)
 	}
 
 	rows, err := client.Vod.Query().
 		Where(
 			vod.IDNEQ(vodID),
-			vod.Or(vod.VideoPathNEQ(""), vod.VideoHlsPathNEQ("")),
+			vod.Or(
+				vod.ThumbnailPathNEQ(""),
+				vod.WebThumbnailPathNEQ(""),
+				vod.VideoPathNEQ(""),
+				vod.VideoHlsPathNEQ(""),
+				vod.ChatPathNEQ(""),
+				vod.LiveChatPathNEQ(""),
+				vod.LiveChatConvertPathNEQ(""),
+				vod.ChatVideoPathNEQ(""),
+				vod.InfoPathNEQ(""),
+				vod.CaptionPathNEQ(""),
+			),
 		).
-		Select(vod.FieldID, vod.FieldVideoPath, vod.FieldVideoHlsPath).
+		Select(
+			vod.FieldID,
+			vod.FieldThumbnailPath,
+			vod.FieldWebThumbnailPath,
+			vod.FieldVideoPath,
+			vod.FieldVideoHlsPath,
+			vod.FieldChatPath,
+			vod.FieldLiveChatPath,
+			vod.FieldLiveChatConvertPath,
+			vod.FieldChatVideoPath,
+			vod.FieldInfoPath,
+			vod.FieldCaptionPath,
+		).
 		All(ctx)
 	if err != nil {
 		return fmt.Errorf("check path conflicts: %w", err)
 	}
 	for _, row := range rows {
-		otherRoot, rootErr := (vods_utility.VodPathSet{
-			VideoPath:    row.VideoPath,
-			VideoHLSPath: row.VideoHlsPath,
-		}).ArchiveRoot()
-		if rootErr != nil {
-			continue
+		if row.VideoPath != "" || row.VideoHlsPath != "" {
+			otherRoot, rootErr := (vods_utility.VodPathSet{
+				VideoPath:    row.VideoPath,
+				VideoHLSPath: row.VideoHlsPath,
+			}).ArchiveRoot()
+			if rootErr == nil {
+				otherRoot = filepath.Clean(otherRoot)
+				otherResolved, resolveErr := utils.ResolvePathWithinRoots(otherRoot, env.VideosDir)
+				if resolveErr != nil {
+					otherResolved = otherRoot
+				}
+				if pathsOverlap(resolvedRoot, otherResolved) || pathsOverlap(root, otherRoot) {
+					return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
+				}
+			}
 		}
-		otherRoot = filepath.Clean(otherRoot)
-		otherResolved, resolveErr := utils.ResolvePathWithSymlinks(otherRoot)
-		if resolveErr != nil {
-			otherResolved = otherRoot
-		}
-		if pathsOverlap(resolvedRoot, otherResolved) || pathsOverlap(root, otherRoot) {
-			return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
+		for _, artifactPath := range []string{
+			row.ThumbnailPath,
+			row.WebThumbnailPath,
+			row.VideoPath,
+			row.VideoHlsPath,
+			row.ChatPath,
+			row.LiveChatPath,
+			row.LiveChatConvertPath,
+			row.ChatVideoPath,
+			row.InfoPath,
+			row.CaptionPath,
+		} {
+			if artifactPath == "" {
+				continue
+			}
+			cleanArtifact := filepath.Clean(artifactPath)
+			resolvedArtifact, resolveErr := utils.ResolvePathWithinRoots(cleanArtifact, env.VideosDir)
+			if resolveErr != nil {
+				resolvedArtifact = cleanArtifact
+			}
+			if pathsOverlap(resolvedRoot, resolvedArtifact) || pathsOverlap(root, cleanArtifact) {
+				return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
+			}
 		}
 	}
 	return nil

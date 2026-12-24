@@ -76,17 +76,17 @@ export function AuthenticationForm({ type }: Props) {
     if (type == AuthFormType.Login) {
       try {
         setLoading(true)
-        await authLogin(username, password)
-        resetServerCache()
-        await fetchUser()
-        const authState = useAuthStore.getState()
-        if (!authState.isLoggedIn) {
-          showNotification({
-            color: 'red',
-            message: authState.error ?? t('errorLoggingInNotification'),
-          })
-          return
+        const loggedInUser = await authLogin(username, password)
+        if (loggedInUser) {
+          useAuthStore.getState().setUser(loggedInUser)
+        } else {
+          useAuthStore.setState({ user: null, isLoggedIn: false, error: null })
         }
+        resetServerCache()
+        // The successful login response is authoritative; fetchUser only
+        // enriches profile data and must not turn a successful sign-in into
+        // a failure if the follow-up request fails.
+        await fetchUser()
         showNotification({
           message: t('loggedInNotification')
         })

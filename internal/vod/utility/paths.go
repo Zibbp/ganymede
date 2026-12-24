@@ -3,9 +3,11 @@ package vods_utility
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -84,29 +86,44 @@ func LockArchivePath(ctx context.Context, tx *sql.Tx, p VodPathSet) error {
 		return err
 	}
 	root = filepath.Clean(root)
-	lockPaths := []string{root}
 	env := config.GetEnvConfig()
+	lockPathSet := make(map[string]struct{})
+	addPrefixes := func(base, target string) {
+		rel, err := filepath.Rel(base, target)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return
+		}
+		current := base
+		for _, component := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+			if component == "" || component == "." {
+				continue
+			}
+			current = filepath.Join(current, component)
+			lockPathSet[current] = struct{}{}
+		}
+	}
 	if strings.TrimSpace(env.VideosDir) != "" {
 		absRoot, absErr := filepath.Abs(root)
 		absVideos, videosErr := filepath.Abs(filepath.Clean(env.VideosDir))
-		if absErr == nil && videosErr == nil {
-			if rel, relErr := filepath.Rel(absVideos, absRoot); relErr == nil &&
-				rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-				var prefixes []string
-				current := absVideos
-				for _, component := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
-					if component == "" || component == "." {
-						continue
-					}
-					current = filepath.Join(current, component)
-					prefixes = append(prefixes, current)
-				}
-				if len(prefixes) > 0 {
-					lockPaths = prefixes
-				}
-			}
+		if absErr != nil || videosErr != nil {
+			return fmt.Errorf("resolve archive lock path: %v", errors.Join(absErr, videosErr))
 		}
+		addPrefixes(absVideos, absRoot)
+		resolvedVideos, videosErr := utils.ResolvePathWithinRoots(absVideos, string(filepath.Separator))
+		resolvedRoot, rootErr := utils.ResolvePathWithinRoots(absRoot, env.VideosDir)
+		if videosErr != nil || rootErr != nil {
+			return fmt.Errorf("resolve archive lock symlink path: %v", errors.Join(videosErr, rootErr))
+		}
+		addPrefixes(resolvedVideos, resolvedRoot)
 	}
+	if len(lockPathSet) == 0 {
+		lockPathSet[root] = struct{}{}
+	}
+	lockPaths := make([]string, 0, len(lockPathSet))
+	for lockPath := range lockPathSet {
+		lockPaths = append(lockPaths, lockPath)
+	}
+	sort.Strings(lockPaths)
 	for _, lockPath := range lockPaths {
 		h := fnv.New64a()
 		_, _ = h.Write([]byte(lockPath))
