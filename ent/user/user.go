@@ -22,6 +22,8 @@ const (
 	FieldUsername = "username"
 	// FieldPassword holds the string denoting the password field in the database.
 	FieldPassword = "password"
+	// FieldSessionGeneration holds the string denoting the session_generation field in the database.
+	FieldSessionGeneration = "session_generation"
 	// FieldOauth holds the string denoting the oauth field in the database.
 	FieldOauth = "oauth"
 	// FieldRole holds the string denoting the role field in the database.
@@ -42,6 +44,7 @@ var Columns = []string{
 	FieldSub,
 	FieldUsername,
 	FieldPassword,
+	FieldSessionGeneration,
 	FieldOauth,
 	FieldRole,
 	FieldWebhook,
@@ -60,6 +63,8 @@ func ValidColumn(column string) bool {
 }
 
 var (
+	// DefaultSessionGeneration holds the default value on creation for the "session_generation" field.
+	DefaultSessionGeneration int64
 	// DefaultOauth holds the default value on creation for the "oauth" field.
 	DefaultOauth bool
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -105,6 +110,11 @@ func ByUsername(opts ...sql.OrderTermOption) OrderOption {
 // ByPassword orders the results by the password field.
 func ByPassword(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPassword, opts...).ToFunc()
+}
+
+// BySessionGeneration orders the results by the session_generation field.
+func BySessionGeneration(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSessionGeneration, opts...).ToFunc()
 }
 
 // ByOauth orders the results by the oauth field.

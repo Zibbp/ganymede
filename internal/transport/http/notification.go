@@ -12,6 +12,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/ent"
 	entNotification "github.com/zibbp/ganymede/ent/notification"
+	"github.com/zibbp/ganymede/internal/config"
+	"github.com/zibbp/ganymede/internal/notification"
 )
 
 // NotificationService defines the interface for notification operations.
@@ -83,12 +85,18 @@ type NotificationResponse struct {
 
 // toNotificationResponse converts an ent.Notification to a NotificationResponse DTO.
 func toNotificationResponse(n *ent.Notification) NotificationResponse {
+	mask := func(value string) string {
+		if value == "" {
+			return ""
+		}
+		return config.SecretMask
+	}
 	return NotificationResponse{
 		ID:                    n.ID,
 		Name:                  n.Name,
 		Enabled:               n.Enabled,
 		Type:                  string(n.Type),
-		URL:                   n.URL,
+		URL:                   mask(n.URL),
 		TriggerVideoSuccess:   n.TriggerVideoSuccess,
 		TriggerLiveSuccess:    n.TriggerLiveSuccess,
 		TriggerError:          n.TriggerError,
@@ -99,7 +107,7 @@ func toNotificationResponse(n *ent.Notification) NotificationResponse {
 		ErrorTemplate:         n.ErrorTemplate,
 		IsLiveTemplate:        n.IsLiveTemplate,
 		SystemWarningTemplate: n.SystemWarningTemplate,
-		AppriseUrls:           n.AppriseUrls,
+		AppriseUrls:           mask(n.AppriseUrls),
 		AppriseTitle:          n.AppriseTitle,
 		AppriseType:           string(n.AppriseType),
 		AppriseTag:            n.AppriseTag,
@@ -120,6 +128,9 @@ func toNotificationResponses(notifications []*ent.Notification) []NotificationRe
 
 // validateNotificationRequest performs custom validation beyond struct tags.
 func validateNotificationRequest(req NotificationRequest) error {
+	if err := notification.ValidateWebhookURL(req.URL); err != nil {
+		return err
+	}
 	// At least one trigger must be enabled
 	if !req.TriggerVideoSuccess && !req.TriggerLiveSuccess && !req.TriggerError && !req.TriggerIsLive && !req.TriggerSystemWarning {
 		return fmt.Errorf("at least one trigger must be enabled")
@@ -288,6 +299,20 @@ func (h *Handler) UpdateNotification(c echo.Context) error {
 	var req UpdateNotificationRequest
 	if err := c.Bind(&req); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+	existing, err := h.Service.NotificationService.GetNotification(c.Request().Context(), id)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return ErrorResponse(c, http.StatusNotFound, "notification not found")
+		}
+		log.Error().Err(err).Str("id", id.String()).Msg("error getting notification")
+		return ErrorResponse(c, http.StatusInternalServerError, "error getting notification")
+	}
+	if req.URL == config.SecretMask {
+		req.URL = existing.URL
+	}
+	if req.AppriseUrls == config.SecretMask {
+		req.AppriseUrls = existing.AppriseUrls
 	}
 	if err := h.Server.Validator.Validate(req); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())

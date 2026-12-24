@@ -251,6 +251,18 @@ func (s *Service) GetByPrefix(ctx context.Context, prefix string) (*ent.ApiKey, 
 		Only(ctx)
 }
 
+// GetActiveByID looks up a non-revoked API key by id. Middleware uses this on
+// cached verification hits so revocation and scope updates are authoritative
+// across processes and cannot be missed by a stale in-memory cache.
+func (s *Service) GetActiveByID(ctx context.Context, id uuid.UUID) (*ent.ApiKey, error) {
+	return s.Store.Client.ApiKey.Query().
+		Where(
+			apikey.ID(id),
+			apikey.RevokedAtIsNil(),
+		).
+		Only(ctx)
+}
+
 // TouchLastUsed updates the last_used_at column, but only if the existing
 // value is older than the debounce window. This avoids a write storm on
 // busy keys while keeping the timestamp accurate to within ~60 s.

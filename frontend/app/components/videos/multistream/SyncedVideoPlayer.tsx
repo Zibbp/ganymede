@@ -5,7 +5,9 @@ import { I18nProvider } from '@videojs/react/i18n';
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import classes from "./SyncedVideoPlayer.module.css"
-import { env } from "next-runtime-env";
+import { env, envBool } from "@/app/lib/runtimeEnv";
+import { usesBackendMediaCredentials } from "@/app/util/util";
+import { useCredentialedVtt } from "@/app/hooks/useCredentialedVtt";
 import { useLocale } from 'next-intl';
 import { useMounted } from "@/app/hooks/useMounted";
 
@@ -24,6 +26,8 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
   const videoEl = useRef<HTMLVideoElement>(null)
   const [canPlay, setCanPlay] = useState(false)
   const mounted = useMounted()
+  const chapterSrc = `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/chapter/video/${vodId}/webvtt`;
+  const chapterVttUrl = useCredentialedVtt(chapterSrc);
 
   useEffect(() => {
     const current = videoEl.current
@@ -78,12 +82,16 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
   }
 
   const isHls = src.endsWith(".m3u8");
-  const chapterSrc = `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/chapter/video/${vodId}/webvtt`;
+  const requiresMediaCredentials =
+    envBool("NEXT_PUBLIC_REQUIRE_LOGIN") ||
+    envBool("NEXT_PUBLIC_FORCE_LOGIN");
 
   const mediaProps = {
     ref: videoEl,
     src,
-    crossOrigin: "anonymous" as const,
+    crossOrigin: (requiresMediaCredentials && usesBackendMediaCredentials(src)
+      ? "use-credentials"
+      : "anonymous") as "use-credentials" | "anonymous",
     onCanPlay: () => setCanPlay(true),
     playsInline: true,
     muted,
@@ -101,11 +109,11 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
         <VideoSkin className={classes.mediaPlayer} style={skinStyle}>
           {isHls ? (
             <HlsJsVideo {...mediaProps}>
-              <track kind="chapters" src={chapterSrc} default />
+              {chapterVttUrl && <track kind="chapters" src={chapterVttUrl} default />}
             </HlsJsVideo>
           ) : (
             <Video {...mediaProps}>
-              <track kind="chapters" src={chapterSrc} default />
+              {chapterVttUrl && <track kind="chapters" src={chapterVttUrl} default />}
             </Video>
           )}
         </VideoSkin>

@@ -10,8 +10,10 @@ import (
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
+	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/ent/predicate"
 	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/internal/vod"
@@ -24,6 +26,84 @@ type searchVodServiceStub struct {
 
 func (s searchVodServiceStub) SearchVods(_ context.Context, _, _ int, _ []utils.VodType, predicates []predicate.Vod, _ utils.VideoSort, _ utils.SortOrder) (vod.Pagination, error) {
 	return s.search(predicates)
+}
+
+type paginationVodServiceStub struct {
+	VodService
+	called bool
+	query  string
+	sortBy utils.VideoSort
+	order  utils.SortOrder
+	limit  int
+	offset int
+}
+
+func (s *paginationVodServiceStub) GetVodsPagination(_ echo.Context, limit int, offset int, _ uuid.UUID, _ []utils.VodType, _ uuid.UUID, _ []utils.ArchiveStatus, query string, sortBy utils.VideoSort, sortOrder utils.SortOrder) (vod.Pagination, error) {
+	s.called = true
+	s.query = query
+	s.sortBy = sortBy
+	s.order = sortOrder
+	s.limit = limit
+	s.offset = offset
+	return vod.Pagination{Limit: limit, Offset: offset}, nil
+}
+
+type ffprobeVodServiceStub struct {
+	VodService
+	video  *ent.Vod
+	called bool
+}
+
+func (s *ffprobeVodServiceStub) GetVod(context.Context, uuid.UUID, bool, bool, bool, bool) (*ent.Vod, error) {
+	s.called = true
+	return s.video, nil
+}
+
+func TestGetFFprobeRejectsUntrustedVideoPath(t *testing.T) {
+	t.Setenv("VIDEOS_DIR", t.TempDir())
+	t.Setenv("TEMP_DIR", t.TempDir())
+	t.Setenv("TWITCH_CLIENT_ID", "test")
+	t.Setenv("TWITCH_CLIENT_SECRET", "test")
+
+	stub := &ffprobeVodServiceStub{
+		video: &ent.Vod{
+			ID:        uuid.New(),
+			VideoPath: "http://127.0.0.1:8080/snapshot.png",
+		},
+	}
+	e := echo.New()
+	h := Handler{Service: Services{VodService: stub}}
+	vodID := uuid.NewString()
+	req := httptest.NewRequest(http.MethodPost, "/vod/"+vodID+"/ffprobe", nil)
+	rec := httptest.NewRecorder()
+	ctx := e.NewContext(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues(vodID)
+	require.NoError(t, h.GetFFprobe(ctx))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.True(t, stub.called)
+	require.Contains(t, rec.Body.String(), "invalid path")
+}
+
+func TestGetVodsPaginationPassesSearchAndAdminSort(t *testing.T) {
+	stub := &paginationVodServiceStub{}
+	e := echo.New()
+	h := Handler{Service: Services{VodService: stub}}
+	req := httptest.NewRequest(http.MethodGet, "/vod/paginate?limit=25&offset=50&q=archive&sort_by=channel&order=asc", nil)
+	rec := httptest.NewRecorder()
+	require.NoError(t, h.GetVodsPagination(e.NewContext(req, rec)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, stub.called)
+	require.Equal(t, "archive", stub.query)
+	require.Equal(t, utils.SortChannel, stub.sortBy)
+	require.Equal(t, utils.SortOrderAsc, stub.order)
+	require.Equal(t, 25, stub.limit)
+	require.Equal(t, 50, stub.offset)
+
+	invalidReq := httptest.NewRequest(http.MethodGet, "/vod/paginate?limit=25&offset=0&sort_by=unknown", nil)
+	invalidRec := httptest.NewRecorder()
+	require.NoError(t, h.GetVodsPagination(e.NewContext(invalidReq, invalidRec)))
+	require.Equal(t, http.StatusBadRequest, invalidRec.Code)
 }
 
 func TestSearchVodsNotes(t *testing.T) {

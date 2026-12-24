@@ -20,6 +20,7 @@ import (
 	tasks_client "github.com/zibbp/ganymede/internal/tasks/client"
 	tasks_periodic "github.com/zibbp/ganymede/internal/tasks/periodic"
 	"github.com/zibbp/ganymede/internal/utils"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 type Service struct {
@@ -181,7 +182,7 @@ func (s *Service) StorageMigration() error {
 		})
 		if err != nil {
 			log.Error().Err(err).Msgf("error resolving channel folder template for channel %s, skipping", ch.Name)
-			channelFolderMap[ch.ID] = ch.Name
+			channelFolderMap[ch.ID] = utils.SanitizeFileName(ch.Name)
 			continue
 		}
 
@@ -190,8 +191,16 @@ func (s *Service) StorageMigration() error {
 		// Detect the old channel folder from the channel's image path.
 		// Image path format: {VIDEOS_DIR}/{channel_folder}/profile.png
 		if ch.ImagePath != "" {
+			if err := utils.ValidatePathWithinRoots(ch.ImagePath, envConfig.VideosDir); err != nil {
+				log.Error().Err(err).Str("channel_id", ch.ID.String()).Str("image_path", ch.ImagePath).Msg("skipping channel folder migration for invalid image path")
+				continue
+			}
 			oldChannelDir := path.Dir(ch.ImagePath)
 			newChannelDir := fmt.Sprintf("%s/%s", envConfig.VideosDir, newChannelFolderName)
+			if err := utils.ValidatePathWithinRoots(newChannelDir, envConfig.VideosDir); err != nil {
+				log.Error().Err(err).Str("channel_id", ch.ID.String()).Msg("skipping channel folder migration for invalid destination")
+				continue
+			}
 
 			if oldChannelDir != newChannelDir {
 				log.Info().Msgf("migrating channel folder from %s to %s", oldChannelDir, newChannelDir)
@@ -251,7 +260,7 @@ func (s *Service) StorageMigration() error {
 		// Resolve channel folder name for this video's channel.
 		channelFolderName, ok := channelFolderMap[video.Edges.Channel.ID]
 		if !ok {
-			channelFolderName = video.Edges.Channel.Name
+			channelFolderName = utils.SanitizeFileName(video.Edges.Channel.Name)
 		}
 
 		// Prepare the template input.
@@ -289,8 +298,20 @@ func (s *Service) StorageMigration() error {
 		} else {
 			oldRootFolderPath = path.Dir(video.VideoPath)
 		}
+		if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+			log.Error().Err(err).Str("video_id", video.ID.String()).Msg("skipping storage migration for invalid video paths")
+			continue
+		}
+		if err := utils.ValidatePathWithinRoots(oldRootFolderPath, envConfig.VideosDir); err != nil {
+			log.Error().Err(err).Str("video_id", video.ID.String()).Msg("skipping storage migration for invalid source directory")
+			continue
+		}
 
 		newRootFolderPath := fmt.Sprintf("%s/%s/%s", envConfig.VideosDir, channelFolderName, folderName)
+		if err := utils.ValidatePathWithinRoots(newRootFolderPath, envConfig.VideosDir); err != nil {
+			log.Error().Err(err).Str("video_id", video.ID.String()).Msg("skipping storage migration for invalid destination directory")
+			continue
+		}
 
 		// We'll record each successful rename here.
 		var renames []renameOperation

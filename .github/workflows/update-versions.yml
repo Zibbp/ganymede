@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Update versions in Dockerfiles
         env:
@@ -41,19 +43,28 @@ jobs:
           twitchdownloader_version="$(get_latest_release lay295/TwitchDownloader)"
           ffmpeg_version="$(get_latest_ffmpeg)"
 
-          printf 'Latest yt-dlp: %s\n' "${yt_dlp_version}"
+          # Pin the exact yt-dlp commit and TwitchDownloader asset digests so
+          # the Dockerfile checksum/commit verification stays in sync.
+          yt_dlp_commit="$(gh api "repos/yt-dlp/yt-dlp/commits/${yt_dlp_version}" --jq '.sha')"
+          td_x64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" | jq -er --arg asset "TwitchDownloaderCLI-${twitchdownloader_version}-Linux-x64.zip" '.assets[] | select(.name == $asset) | .digest' | sed 's/^sha256://')"
+          td_arm64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" | jq -er --arg asset "TwitchDownloaderCLI-${twitchdownloader_version}-LinuxArm64.zip" '.assets[] | select(.name == $asset) | .digest' | sed 's/^sha256://')"
+
+          printf 'Latest yt-dlp: %s (%s)\n' "${yt_dlp_version}" "${yt_dlp_commit}"
           printf 'Latest TwitchDownloader: %s\n' "${twitchdownloader_version}"
           printf 'Latest FFmpeg: %s\n' "${ffmpeg_version}"
 
-          if [[ -z "${yt_dlp_version}" || -z "${twitchdownloader_version}" || -z "${ffmpeg_version}" ]]; then
-            echo "Failed to determine one or more latest versions" >&2
+          if [[ -z "${yt_dlp_version}" || -z "${yt_dlp_commit}" || -z "${twitchdownloader_version}" || -z "${td_x64_digest}" || -z "${td_arm64_digest}" || -z "${ffmpeg_version}" ]]; then
+            echo "Failed to determine one or more latest versions or verification digests" >&2
             exit 1
           fi
 
           for file in "${files[@]}"; do
             sed -i -E \
               -e "s/^(ARG YT_DLP_VERSION=\").*\"/\1${yt_dlp_version}\"/" \
+              -e "s/^(ARG YT_DLP_COMMIT=\").*\"/\1${yt_dlp_commit}\"/" \
               -e "s/^(ARG TWITCHDOWNLOADER_VERSION=\").*\"/\1${twitchdownloader_version}\"/" \
+              -e "s/^(ARG TWITCHDOWNLOADER_SHA256_X64=\").*\"/\1${td_x64_digest}\"/" \
+              -e "s/^(ARG TWITCHDOWNLOADER_SHA256_ARM64=\").*\"/\1${td_arm64_digest}\"/" \
               -e "s/^(ARG FFMPEG_VERSION=\").*\"/\1${ffmpeg_version}\"/" \
               "${file}"
           done

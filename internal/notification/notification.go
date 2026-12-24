@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,12 +60,83 @@ type Service struct {
 
 // NewService creates a new notification service.
 func NewService(store *database.Database) *Service {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	allowPrivate := strings.EqualFold(os.Getenv("ALLOW_PRIVATE_NOTIFICATION_URLS"), "true")
+	dialer.Control = func(network, address string, _ syscall.RawConn) error {
+		if allowPrivate {
+			return nil
+		}
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return fmt.Errorf("invalid notification target address: %w", err)
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || isDisallowedNotificationIP(ip) {
+			return fmt.Errorf("notification target resolves to a disallowed address")
+		}
+		return nil
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = dialer.DialContext
+	// Never route notification requests through an environment HTTP proxy:
+	// the dialer's IP policy must see the real destination address.
+	transport.Proxy = nil
+	transport.ResponseHeaderTimeout = 15 * time.Second
 	return &Service{
 		Store: store,
 		httpClient: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout:   15 * time.Second,
+			Transport: transport,
 		},
 	}
+}
+
+// ValidateWebhookURL validates the notification destination URL and rejects
+// obvious internal/metadata targets. The HTTP transport also checks the
+// resolved IP at connection time to prevent DNS rebinding.
+func ValidateWebhookURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid notification URL")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("notification URL must use http or https")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("notification URL must include a host")
+	}
+	if strings.EqualFold(os.Getenv("ALLOW_PRIVATE_NOTIFICATION_URLS"), "true") {
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("notification URL target is not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && isDisallowedNotificationIP(ip) {
+		return fmt.Errorf("notification URL target is not allowed")
+	}
+	return nil
+}
+
+func isDisallowedNotificationIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		// Carrier-grade NAT and benchmarking ranges are not public destinations.
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+		if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+			return true
+		}
+	}
+	return false
 }
 
 // --- CRUD ---
@@ -451,8 +526,14 @@ func (s *Service) SendTestNotification(ctx context.Context, n *ent.Notification,
 func (s *Service) send(ctx context.Context, n *ent.Notification, body string, variableMap map[string]interface{}) error {
 	switch n.Type {
 	case entNotification.TypeWebhook:
+		if err := ValidateWebhookURL(n.URL); err != nil {
+			return err
+		}
 		return s.sendWebhook(ctx, n.URL, body)
 	case entNotification.TypeApprise:
+		if err := ValidateWebhookURL(n.URL); err != nil {
+			return err
+		}
 		return s.sendAppriseWithTitle(ctx, n, body, variableMap)
 	default:
 		return fmt.Errorf("unknown notification provider type: %s", string(n.Type))
@@ -481,6 +562,14 @@ func (s *Service) sendWebhook(ctx context.Context, url string, body string) erro
 }
 
 // postJSONWithRetry sends a POST request with JSON content and retries on failures.
+func sanitizeNotificationError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return urlErr.Err
+	}
+	return errors.New("request failed")
+}
+
 func (s *Service) postJSONWithRetry(ctx context.Context, targetURL string, jsonBody []byte, provider string) error {
 	var lastErr error
 
@@ -491,13 +580,13 @@ func (s *Service) postJSONWithRetry(ctx context.Context, targetURL string, jsonB
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(jsonBody))
 		if err != nil {
-			return fmt.Errorf("error creating %s request: %w", provider, err)
+			return fmt.Errorf("error creating %s request", provider)
 		}
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := s.httpClient.Do(req)
 		if err != nil {
-			lastErr = fmt.Errorf("error sending %s request: %w", provider, err)
+			lastErr = fmt.Errorf("error sending %s request: %w", provider, sanitizeNotificationError(err))
 		} else {
 			func() {
 				defer func() {

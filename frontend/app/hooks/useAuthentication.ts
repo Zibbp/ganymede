@@ -22,9 +22,9 @@ export enum UserRole {
 type MeResponse = ApiResponse<User>;
 
 // authLogin performs a HTTP request to the login route
-const authLogin = async (username: string, password: string) => {
+const authLogin = async (username: string, password: string): Promise<User | undefined> => {
   try {
-    await useAxios.post(
+    const response = await useAxios.post<ApiResponse<User>>(
       "/api/v1/auth/login",
       {
         username,
@@ -34,6 +34,7 @@ const authLogin = async (username: string, password: string) => {
         withCredentials: true,
       }
     );
+    return response.data.data;
   } catch (error) {
     if (error instanceof AxiosError) {
       console.error("error logging in", error);

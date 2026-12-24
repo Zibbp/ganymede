@@ -18,16 +18,18 @@ jobs:
     if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-go@v7
         with:
-          go-version: "stable"
-
-      - uses: actions/checkout@v7
+          go-version: "1.27.5"
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9.3.0
         with:
-          version: latest
+          version: v2.15.0
           args: --timeout 3m
 
   frontend:
@@ -40,6 +42,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:

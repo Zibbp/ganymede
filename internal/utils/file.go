@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,8 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/unix"
@@ -456,14 +457,57 @@ func DeleteFile(path string) error {
 }
 
 func ReadLastLines(path string, lines int) ([]byte, error) {
-	cmd := fmt.Sprintf("cat %s | tr '\\r' '\\n' | tail -n %d", path, lines)
-	c := exec.Command("bash", "-c", cmd)
-	out, err := c.Output()
-	if err != nil {
-		log.Error().Err(err).Msgf("error reading last lines: %v - supplied path: %s", err, path)
-		return nil, fmt.Errorf("error reading last lines: %v - supplied path: %s", err, path)
+	if lines <= 0 {
+		return []byte{}, nil
 	}
-	return out, nil
+	file, err := os.Open(path)
+	if err != nil {
+		log.Error().Err(err).Str("path", path).Msg("error opening file for last lines")
+		return nil, fmt.Errorf("error reading last lines: %w", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Debug().Err(err).Str("path", path).Msg("error closing file")
+		}
+	}()
+
+	last := make([]string, 0, lines)
+	addLine := func(line string) {
+		if len(last) < lines {
+			last = append(last, line)
+			return
+		}
+		copy(last, last[1:])
+		last[len(last)-1] = line
+	}
+
+	reader := bufio.NewReader(file)
+	var current strings.Builder
+	const maxLineBytes = 4 * 1024 * 1024
+	for {
+		r, _, readErr := reader.ReadRune()
+		if readErr != nil {
+			if readErr == io.EOF {
+				if current.Len() > 0 {
+					addLine(current.String())
+				}
+				break
+			}
+			return nil, fmt.Errorf("error reading last lines: %w", readErr)
+		}
+		if r == '\r' || r == '\n' {
+			addLine(current.String())
+			current.Reset()
+			continue
+		}
+		if current.Len() < maxLineBytes {
+			current.WriteRune(r)
+		}
+	}
+	if len(last) == 0 {
+		return []byte{}, nil
+	}
+	return []byte(strings.Join(last, "\n") + "\n"), nil
 }
 
 func FileExists(filename string) bool {

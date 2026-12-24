@@ -59,6 +59,20 @@ func (_c *UserCreate) SetNillablePassword(v *string) *UserCreate {
 	return _c
 }
 
+// SetSessionGeneration sets the "session_generation" field.
+func (_c *UserCreate) SetSessionGeneration(v int64) *UserCreate {
+	_c.mutation.SetSessionGeneration(v)
+	return _c
+}
+
+// SetNillableSessionGeneration sets the "session_generation" field if the given value is not nil.
+func (_c *UserCreate) SetNillableSessionGeneration(v *int64) *UserCreate {
+	if v != nil {
+		_c.SetSessionGeneration(*v)
+	}
+	return _c
+}
+
 // SetOauth sets the "oauth" field.
 func (_c *UserCreate) SetOauth(v bool) *UserCreate {
 	_c.mutation.SetOauth(v)
@@ -178,6 +192,10 @@ func (_c *UserCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *UserCreate) defaults() {
+	if _, ok := _c.mutation.SessionGeneration(); !ok {
+		v := user.DefaultSessionGeneration
+		_c.mutation.SetSessionGeneration(v)
+	}
 	if _, ok := _c.mutation.Oauth(); !ok {
 		v := user.DefaultOauth
 		_c.mutation.SetOauth(v)
@@ -204,6 +222,9 @@ func (_c *UserCreate) defaults() {
 func (_c *UserCreate) check() error {
 	if _, ok := _c.mutation.Username(); !ok {
 		return &ValidationError{Name: "username", err: errors.New(`ent: missing required field "User.username"`)}
+	}
+	if _, ok := _c.mutation.SessionGeneration(); !ok {
+		return &ValidationError{Name: "session_generation", err: errors.New(`ent: missing required field "User.session_generation"`)}
 	}
 	if _, ok := _c.mutation.Oauth(); !ok {
 		return &ValidationError{Name: "oauth", err: errors.New(`ent: missing required field "User.oauth"`)}
@@ -269,6 +290,10 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Password(); ok {
 		_spec.SetField(user.FieldPassword, field.TypeString, value)
 		_node.Password = value
+	}
+	if value, ok := _c.mutation.SessionGeneration(); ok {
+		_spec.SetField(user.FieldSessionGeneration, field.TypeInt64, value)
+		_node.SessionGeneration = value
 	}
 	if value, ok := _c.mutation.Oauth(); ok {
 		_spec.SetField(user.FieldOauth, field.TypeBool, value)
@@ -387,6 +412,24 @@ func (u *UserUpsert) UpdatePassword() *UserUpsert {
 // ClearPassword clears the value of the "password" field.
 func (u *UserUpsert) ClearPassword() *UserUpsert {
 	u.SetNull(user.FieldPassword)
+	return u
+}
+
+// SetSessionGeneration sets the "session_generation" field.
+func (u *UserUpsert) SetSessionGeneration(v int64) *UserUpsert {
+	u.Set(user.FieldSessionGeneration, v)
+	return u
+}
+
+// UpdateSessionGeneration sets the "session_generation" field to the value that was provided on create.
+func (u *UserUpsert) UpdateSessionGeneration() *UserUpsert {
+	u.SetExcluded(user.FieldSessionGeneration)
+	return u
+}
+
+// AddSessionGeneration adds v to the "session_generation" field.
+func (u *UserUpsert) AddSessionGeneration(v int64) *UserUpsert {
+	u.Add(user.FieldSessionGeneration, v)
 	return u
 }
 
@@ -548,6 +591,27 @@ func (u *UserUpsertOne) UpdatePassword() *UserUpsertOne {
 func (u *UserUpsertOne) ClearPassword() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.ClearPassword()
+	})
+}
+
+// SetSessionGeneration sets the "session_generation" field.
+func (u *UserUpsertOne) SetSessionGeneration(v int64) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetSessionGeneration(v)
+	})
+}
+
+// AddSessionGeneration adds v to the "session_generation" field.
+func (u *UserUpsertOne) AddSessionGeneration(v int64) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.AddSessionGeneration(v)
+	})
+}
+
+// UpdateSessionGeneration sets the "session_generation" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateSessionGeneration() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateSessionGeneration()
 	})
 }
 
@@ -885,6 +949,27 @@ func (u *UserUpsertBulk) UpdatePassword() *UserUpsertBulk {
 func (u *UserUpsertBulk) ClearPassword() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.ClearPassword()
+	})
+}
+
+// SetSessionGeneration sets the "session_generation" field.
+func (u *UserUpsertBulk) SetSessionGeneration(v int64) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetSessionGeneration(v)
+	})
+}
+
+// AddSessionGeneration adds v to the "session_generation" field.
+func (u *UserUpsertBulk) AddSessionGeneration(v int64) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.AddSessionGeneration(v)
+	})
+}
+
+// UpdateSessionGeneration sets the "session_generation" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateSessionGeneration() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateSessionGeneration()
 	})
 }
 

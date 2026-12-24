@@ -2,14 +2,13 @@
 import { ActionIcon, Container, Group, TextInput, Text, Title, Box, Button, Drawer, Modal, Tooltip, Flex, Menu } from "@mantine/core";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { DataTable, DataTableSortStatus } from "mantine-datatable";
-import { useMemo, useState } from "react";
-import sortBy from "lodash/sortBy";
+import { useState } from "react";
 import GanymedeLoadingText from "@/app/components/utils/GanymedeLoadingText";
 import { IconPencil, IconSearch, IconTrash } from "@tabler/icons-react";
 import dayjs from "dayjs";
 
 import classes from "./AdminVideosPage.module.css"
-import { useGetVideosNoPaginate, useLockVideo, Video } from "@/app/hooks/useVideos";
+import { AdminVideoSortBy, useFetchVideosFilter, useLockVideo, Video, VideoOrder } from "@/app/hooks/useVideos";
 import AdminVideoDrawerContent, { VideoEditMode } from "@/app/components/admin/video/DrawerContent";
 import DeleteVideoModalContent from "@/app/components/admin/video/DeleteModalContent";
 import MultiDeleteVideoModalContent from "@/app/components/admin/video/MultiDeleteModalContent";
@@ -34,8 +33,8 @@ const AdminVideosPage = () => {
   // Per-page preference is owned by the persisted settings store.
   const perPage = settingsAdminItemsPerPage;
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<Video>>({
-    columnAccessor: "name",
-    direction: "asc",
+    columnAccessor: "streamed_at",
+    direction: "desc",
   });
   const [query, setQuery] = useState("");
   const [debouncedQuery] = useDebouncedValue(query, 500);
@@ -53,46 +52,35 @@ const AdminVideosPage = () => {
   const deletePlaybackMutate = useDeletePlayback()
   const lockVideoMutate = useLockVideo()
 
-  const { data: videos, isPending, isError } = useGetVideosNoPaginate()
-
-  // Records are derived from the query data and table controls.
-  const records = useMemo(() => {
-    if (!videos) return [];
-
-    let filteredData = [...videos] as Video[];
-
-    // Apply search filter
-    if (debouncedQuery) {
-      filteredData = filteredData.filter((video) => {
-        return (
-          video.id?.toString().includes(debouncedQuery) ||
-          video.title?.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
-          video.ext_id?.toString().includes(debouncedQuery.toLowerCase()) ||
-          video.streamed_at?.toString().includes(debouncedQuery.toLowerCase()) ||
-          video.edges?.channel?.name?.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
-          video.edges?.channel?.id?.toString().includes(debouncedQuery.toLowerCase())
-        );
-      });
+  const mapSortBy = (accessor: string): AdminVideoSortBy => {
+    switch (accessor) {
+      case "created_at":
+        return AdminVideoSortBy.Created;
+      case "title":
+        return AdminVideoSortBy.Title;
+      case "type":
+        return AdminVideoSortBy.Type;
+      case "locked":
+        return AdminVideoSortBy.Locked;
+      case "storage_size_bytes":
+        return AdminVideoSortBy.StorageSize;
+      case "edges.channel.display_name":
+        return AdminVideoSortBy.Channel;
+      case "streamed_at":
+      default:
+        return AdminVideoSortBy.Date;
     }
+  };
 
-    // Apply sorting
-    let sortedData;
-    if (sortStatus.columnAccessor === "storage_size_bytes") {
-      sortedData = [...filteredData].sort((a, b) => {
-        const aVal = a.storage_size_bytes ?? 0;
-        const bVal = b.storage_size_bytes ?? 0;
-        return aVal - bVal;
-      });
-    } else {
-      sortedData = sortBy(filteredData, sortStatus.columnAccessor);
-    }
-    filteredData = sortStatus.direction === "desc" ? sortedData.reverse() : sortedData;
-
-    // Apply pagination
-    const from = (page - 1) * perPage;
-    const to = from + perPage;
-    return filteredData.slice(from, to);
-  }, [videos, page, perPage, sortStatus, debouncedQuery]);
+  const { data: paginatedVideos, isPending, isError } = useFetchVideosFilter({
+    limit: perPage,
+    offset: (page - 1) * perPage,
+    q: debouncedQuery.trim() || undefined,
+    sort_by: mapSortBy(sortStatus.columnAccessor),
+    order: sortStatus.direction === "asc" ? VideoOrder.Asc : VideoOrder.Desc,
+  });
+  const records = paginatedVideos?.data ?? [];
+  const totalRecords = paginatedVideos?.total_count ?? 0;
 
   const openDrawer = (mode: VideoEditMode, video: Video) => {
     setActiveVideo(video);
@@ -285,7 +273,10 @@ const AdminVideosPage = () => {
               placeholder={t('searchPlaceholder')}
               leftSection={<IconSearch size={16} />}
               value={query}
-              onChange={(e) => setQuery(e.currentTarget.value)}
+              onChange={(e) => {
+                setQuery(e.currentTarget.value);
+                setPage(1);
+              }}
               mb={10}
             />
 
@@ -380,7 +371,7 @@ const AdminVideosPage = () => {
                 ),
               },
             ]}
-            totalRecords={videos?.length ?? 0}
+            totalRecords={totalRecords}
             page={page}
             recordsPerPage={perPage}
             onPageChange={(p) => setPage(p)}
@@ -390,7 +381,10 @@ const AdminVideosPage = () => {
               setPage(1);
             }}
             sortStatus={sortStatus}
-            onSortStatusChange={setSortStatus}
+            onSortStatusChange={(status) => {
+              setSortStatus(status);
+              setPage(1);
+            }}
             selectedRecords={activeVideos ?? []}
             onSelectedRecordsChange={setActiveVideos}
             recordsPerPageLabel={miscT('recordsPerPageLabel')}

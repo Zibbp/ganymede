@@ -206,3 +206,36 @@ func TestNewHandlerSessionWiring(t *testing.T) {
 	}
 	assert.EqualValues(t, 2, store.finds.Load(), "guarded routes must load sessions")
 }
+
+func TestSecureCookieMiddlewareOrdering(t *testing.T) {
+	sm, _ := newTestSessionManager(t)
+	e := echo.New()
+	e.Use(cookieSecurityRequestMiddleware)
+	e.Use(session.LoadAndSaveWithConfig(session.Config{SessionManager: sm}))
+	e.Use(cookieSecurityResponseMiddleware)
+	e.POST("/login", func(c echo.Context) error {
+		sm.Put(c.Request().Context(), "user_id", "user-1")
+		return c.NoContent(http.StatusOK)
+	})
+	e.GET("/me", func(c echo.Context) error {
+		return c.String(http.StatusOK, sm.GetString(c.Request().Context(), "user_id"))
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1)
+	require.Equal(t, "__Host-session", cookies[0].Name)
+	require.True(t, cookies[0].Secure)
+
+	req = httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.AddCookie(cookies[0])
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "user-1", rec.Body.String())
+}

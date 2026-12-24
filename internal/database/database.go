@@ -168,6 +168,9 @@ func migrate(ctx context.Context, sqlDB *sql.DB, client *ent.Client) error {
 		backfillLiveClipResolution(ctx, sqlDB)
 	}
 	dropOrphanedColumns(ctx, sqlDB)
+	if err := backfillVodMetadata(ctx, client); err != nil {
+		return fmt.Errorf("backfill vod metadata: %w", err)
+	}
 
 	riverMigrator, err := rivermigrate.New(riverdatabasesql.New(sqlDB), nil)
 	if err != nil {

@@ -17,7 +17,8 @@ import { z } from 'zod';
 import { authLogin, authRegister } from '@/app/hooks/useAuthentication';
 import { useRouter } from 'next/navigation';
 import useAuthStore from '@/app/store/useAuthStore';
-import { env } from 'next-runtime-env';
+import { env, envBool } from '@/app/lib/runtimeEnv';
+import { resetServerCache } from '@/app/lib/queryCache';
 import { showNotification } from '@mantine/notifications';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -66,7 +67,7 @@ export function AuthenticationForm({ type }: Props) {
 
   // If force SSO is enabled redirect immediately
   useEffect(() => {
-    if (env('NEXT_PUBLIC_FORCE_SSO_AUTH') == "true") {
+    if (envBool('NEXT_PUBLIC_FORCE_SSO_AUTH')) {
       handleSSOLogin()
     }
   }, [])
@@ -75,7 +76,16 @@ export function AuthenticationForm({ type }: Props) {
     if (type == AuthFormType.Login) {
       try {
         setLoading(true)
-        await authLogin(username, password)
+        const loggedInUser = await authLogin(username, password)
+        if (loggedInUser) {
+          useAuthStore.getState().setUser(loggedInUser)
+        } else {
+          useAuthStore.setState({ user: null, isLoggedIn: false, error: null })
+        }
+        resetServerCache()
+        // The successful login response is authoritative; fetchUser only
+        // enriches profile data and must not turn a successful sign-in into
+        // a failure if the follow-up request fails.
         await fetchUser()
         showNotification({
           message: t('loggedInNotification')
@@ -108,7 +118,7 @@ export function AuthenticationForm({ type }: Props) {
         {t('welcomeText')}, {t(type)} {t('with')}
       </Text>
 
-      {(env("NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON") == "true") ? (
+      {envBool("NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON") ? (
         <Box>
           <Group grow mb="md" mt="md">
             <Button fullWidth onClick={handleSSOLogin}>{t('ssoButton')}</Button>

@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -38,9 +39,34 @@ type Channel struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-func (s *Service) CreateChannel(channelDto Channel) (*ent.Channel, error) {
+// ErrInvalidRetentionDays indicates an invalid channel retention setting.
+var ErrInvalidRetentionDays = errors.New("invalid retention_days")
 
-	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).Save(context.Background())
+// MaxRetentionDays bounds retention periods so the day-to-duration
+// multiplication used during pruning cannot overflow.
+const MaxRetentionDays int64 = 36500
+
+// ValidateRetention rejects negative retention periods, requires at least
+// one day when retention is enabled, and rejects absurdly large periods.
+func ValidateRetention(retention bool, days int64) error {
+	if days < 0 {
+		return fmt.Errorf("%w: must not be negative", ErrInvalidRetentionDays)
+	}
+	if days > MaxRetentionDays {
+		return fmt.Errorf("%w: must not exceed %d", ErrInvalidRetentionDays, MaxRetentionDays)
+	}
+	if retention && days < 1 {
+		return fmt.Errorf("%w: must be at least 1 when retention is enabled", ErrInvalidRetentionDays)
+	}
+	return nil
+}
+
+func (s *Service) CreateChannel(channelDto Channel) (*ent.Channel, error) {
+	if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
+		return nil, err
+	}
+
+	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
 	if err != nil {
 		if _, ok := err.(*ent.ConstraintError); ok {
 			return nil, fmt.Errorf("channel already exists: %v", err)
@@ -120,6 +146,18 @@ func (s *Service) DeleteChannel(channelID uuid.UUID) error {
 }
 
 func (s *Service) UpdateChannel(cId uuid.UUID, channelDto Channel) (*ent.Channel, error) {
+	existing, err := s.Store.Client.Channel.Get(context.Background(), cId)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, fmt.Errorf("channel not found")
+		}
+		return nil, fmt.Errorf("error getting channel: %v", err)
+	}
+	if existing.Retention != channelDto.Retention || existing.RetentionDays != channelDto.RetentionDays {
+		if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
+			return nil, err
+		}
+	}
 	cha, err := s.Store.Client.Channel.UpdateOneID(cId).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
 	if err != nil {
 		// if channel not found
@@ -208,7 +246,7 @@ func (s *Service) UpdateChannelImage(ctx context.Context, channelID uuid.UUID, c
 	})
 	if chErr != nil {
 		log.Warn().Err(chErr).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = twitchChannel.Login
+		channelFolderName = utils.SanitizeFileName(twitchChannel.Login)
 	}
 
 	// Download channel profile image

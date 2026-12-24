@@ -39,7 +39,11 @@ const (
 var (
 	ErrMalformedToken = errors.New("malformed api key token")
 	ErrInvalidSecret  = errors.New("invalid api key secret")
+	// ErrTooManyRequests is returned when the bcrypt concurrency limiter is full.
+	ErrTooManyRequests = errors.New("too many authentication requests, try again shortly")
 )
+
+var bcryptSemaphore = make(chan struct{}, 4)
 
 // Generate produces a fresh random API key. Returns the full token (to be
 // shown once to the admin), the prefix (stored in the DB for lookup), and
@@ -102,6 +106,12 @@ func Parse(full string) (prefix, secret string, err error) {
 // Verify compares a presented secret against a stored bcrypt hash.
 // Returns ErrInvalidSecret on mismatch.
 func Verify(hashedSecret, secret string) error {
+	select {
+	case bcryptSemaphore <- struct{}{}:
+		defer func() { <-bcryptSemaphore }()
+	default:
+		return ErrTooManyRequests
+	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hashedSecret), []byte(secret)); err != nil {
 		return ErrInvalidSecret
 	}
@@ -121,7 +131,14 @@ var dummyHash = func() string {
 
 // VerifyDummy performs a bcrypt comparison against an internal sentinel
 // hash. Use this when the DB lookup misses to keep request timing
-// indistinguishable from a wrong-secret response.
+// indistinguishable from a wrong-secret response. It is best-effort under
+// heavy load so malformed-token floods cannot saturate CPU.
 func VerifyDummy() {
+	select {
+	case bcryptSemaphore <- struct{}{}:
+		defer func() { <-bcryptSemaphore }()
+	default:
+		return
+	}
 	_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte("dummy-not-a-real-secret-mismatch"))
 }

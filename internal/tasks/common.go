@@ -78,7 +78,7 @@ func (w CreateDirectoryWorker) Work(ctx context.Context, job *river.Job[CreateDi
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = dbItems.Channel.Name
+		channelFolderName = utils.SanitizeFileName(dbItems.Channel.Name)
 	}
 	path := fmt.Sprintf("%s/%s/%s", c.VideosDir, channelFolderName, dbItems.Video.FolderName)
 	err = utils.CreateDirectory(path)
@@ -213,7 +213,7 @@ func (w SaveVideoInfoWorker) Work(ctx context.Context, job *river.Job[SaveVideoI
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template for info file, falling back to channel login name")
-		infoChannelFolderName = dbItems.Channel.Name
+		infoChannelFolderName = utils.SanitizeFileName(dbItems.Channel.Name)
 	}
 	err = utils.WriteJsonFile(info, fmt.Sprintf("%s/%s/%s/%s-info.json", config.GetEnvConfig().VideosDir, infoChannelFolderName, dbItems.Video.FolderName, dbItems.Video.FileName))
 	if err != nil {

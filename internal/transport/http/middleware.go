@@ -2,6 +2,8 @@ package http
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -22,8 +24,24 @@ const authMethodAPIKey = "api_key"
 // authMethodLocal identifies a request authenticated by a session cookie.
 const authMethodLocal = "local"
 
+const sessionGenerationKey = "session_generation"
+
+var errSessionRevoked = errors.New("session revoked")
+
 // extractBearerToken returns the bearer token from the Authorization
 // header, or "" if no Bearer-prefixed value is present.
+func apiKeyScopesEqual(a, b utils.ApiKeyScopes) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func extractBearerToken(c echo.Context) string {
 	auth := c.Request().Header.Get("Authorization")
 	if auth == "" {
@@ -58,8 +76,16 @@ func AuthAPIKeyOrSessionMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		cfg := config.Get()
 
 		if token != "" && cfg != nil && cfg.ApiKeysEnabled && apiKeyService != nil {
+			ip := clientRateLimitKey(c)
+			if apiKeyFailureLimiter.isBlocked(ip) {
+				return ErrorResponse(c, http.StatusTooManyRequests, "too many authentication requests, try again shortly")
+			}
 			id, scopes, err := authenticateAPIKey(c.Request().Context(), token)
 			if err != nil {
+				if errors.Is(err, api_key.ErrTooManyRequests) {
+					return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
+				}
+				apiKeyFailureLimiter.record(ip)
 				return ErrorInvalidAccessTokenResponse(c)
 			}
 			c.Set("auth_method", authMethodAPIKey)
@@ -73,8 +99,16 @@ func AuthAPIKeyOrSessionMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		if !ok {
 			return ErrorInvalidAccessTokenResponse(c)
 		}
+		u, err := loadSessionUser(c.Request().Context(), userID)
+		if err != nil {
+			if errors.Is(err, errSessionRevoked) {
+				_ = sessionManager.Destroy(c.Request().Context())
+			}
+			return ErrorInvalidAccessTokenResponse(c)
+		}
 		c.Set("auth_method", authMethodLocal)
 		c.Set("user.id", userID)
+		c.Set("user", u)
 		return next(c)
 	}
 }
@@ -84,8 +118,19 @@ func AuthAPIKeyOrSessionMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 // lookup + bcrypt verify. To prevent prefix enumeration via response
 // timing it always pays a bcrypt cost, even when the prefix is unknown.
 func authenticateAPIKey(ctx context.Context, token string) (uuid.UUID, utils.ApiKeyScopes, error) {
-	// Fast path: cached positive verification.
-	if id, scopes, hit := apiKeyService.Cache.Get(token); hit {
+	// Fast path: cached positive verification still re-checks activation and
+	// scopes in the database, so revocation/update works across replicas and
+	// cannot be undone by a stale in-flight cache write.
+	if id, cachedScopes, hit := apiKeyService.Cache.Get(token); hit {
+		row, err := apiKeyService.GetActiveByID(ctx, id)
+		if err != nil {
+			apiKeyService.Cache.InvalidateByID(id)
+			return uuid.Nil, nil, err
+		}
+		scopes := utils.ApiKeyScopesFromStrings(row.Scopes)
+		if !apiKeyScopesEqual(scopes, cachedScopes) {
+			apiKeyService.Cache.Set(token, id, scopes)
+		}
 		touchAsync(id)
 		return id, scopes, nil
 	}
@@ -141,20 +186,48 @@ func touchAsync(id uuid.UUID) {
 	}()
 }
 
-// AuthGuardMiddleware is a middleware that enforces authentication. If the request does not contain a vaild session a 403 error is returned.
+// AuthGuardMiddleware is a middleware that enforces authentication. If the request does not contain a valid session a 403 error is returned.
 func AuthGuardMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
-
-		userID, ok := sessionManager.Get(c.Request().Context(), "user_id").(string)
+		ctx := c.Request().Context()
+		userID, ok := sessionManager.Get(ctx, "user_id").(string)
 		if !ok {
 			return ErrorInvalidAccessTokenResponse(c)
 		}
+		u, err := loadSessionUser(ctx, userID)
+		if err != nil {
+			if errors.Is(err, errSessionRevoked) {
+				_ = sessionManager.Destroy(ctx)
+			}
+			return ErrorInvalidAccessTokenResponse(c)
+		}
 
-		c.Set("auth_method", "local")
+		c.Set("auth_method", authMethodLocal)
 		c.Set("user.id", userID)
+		c.Set("user", u)
 
 		return next(c)
 	}
+}
+
+func loadSessionUser(ctx context.Context, idStr string) (*ent.User, error) {
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, err
+	}
+	u, err := database.DB().Client.User.Query().Where(user.ID(id)).Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if sessionManager.GetInt64(ctx, sessionGenerationKey) != u.SessionGeneration {
+		return nil, errSessionRevoked
+	}
+	return u, nil
+}
+
+func putSessionUser(ctx context.Context, userID string, sessionGeneration int64) {
+	sessionManager.Put(ctx, "user_id", userID)
+	sessionManager.Put(ctx, sessionGenerationKey, sessionGeneration)
 }
 
 // AuthGetUserMiddleware is a middleware that fetches the user from the database and sets it in the request context. AuthGuardMiddleware is expected to run before this to set the user ID from a session token.
@@ -170,23 +243,21 @@ func AuthGetUserMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 
 		switch authMethod {
 		case authMethodLocal:
+			if cached, ok := c.Get("user").(*ent.User); ok && cached != nil {
+				return next(c)
+			}
 			idStr, ok := c.Get("user.id").(string)
 			if !ok {
 				log.Error().Msg("user id missing from context")
 				return ErrorInvalidAccessTokenResponse(c)
 			}
-
-			id, err := uuid.Parse(idStr)
+			u, err := loadSessionUser(c.Request().Context(), idStr)
 			if err != nil {
-				log.Error().Err(err).Msg("error parsing user id as uuid")
+				if errors.Is(err, errSessionRevoked) {
+					_ = sessionManager.Destroy(c.Request().Context())
+				}
 				return ErrorInvalidAccessTokenResponse(c)
 			}
-
-			u, err := database.DB().Client.User.Query().Where(user.ID(id)).Only(c.Request().Context())
-			if err != nil {
-				return ErrorInvalidAccessTokenResponse(c)
-			}
-
 			c.Set("user", u)
 		case authMethodAPIKey:
 			if apiKeyService == nil {

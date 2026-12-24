@@ -697,10 +697,16 @@ func resolveHlsPlaylistReference(dir, ref string) (string, error) {
 	if unescaped, err := url.PathUnescape(ref); err == nil {
 		ref = unescaped
 	}
+	var resolved string
 	if filepath.IsAbs(ref) {
-		return filepath.Clean(ref), nil
+		resolved = filepath.Clean(ref)
+	} else {
+		resolved = filepath.Join(dir, ref)
 	}
-	return filepath.Join(dir, ref), nil
+	if err := utils.ValidatePathWithinRoots(resolved, dir); err != nil {
+		return "", fmt.Errorf("HLS playlist reference %q escapes playlist directory: %w", ref, err)
+	}
+	return resolved, nil
 }
 
 func recoverableLiveVideoInputPath(video *ent.Vod) string {

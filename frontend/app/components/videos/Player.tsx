@@ -10,12 +10,13 @@ import classes from "./Player.module.css"
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMounted } from '@/app/hooks/useMounted';
-import { env } from 'next-runtime-env';
+import { useCredentialedVtt } from '@/app/hooks/useCredentialedVtt';
+import { env, envBool } from '@/app/lib/runtimeEnv';
 import dayjs from 'dayjs';
 import { useLocale, useTranslations } from 'next-intl';
 import { ActionIcon, FloatingWindow } from '@mantine/core';
 import { IconPin, IconPinnedOff } from '@tabler/icons-react';
-import { mediaSrc } from '@/app/util/util';
+import { mediaSrc, usesBackendMediaCredentials } from '@/app/util/util';
 import { extractVideoNoteTimestamps } from '@/app/util/videoNotes';
 import { PlaybackStatus, useFetchPlaybackForVideo, useSetPlaybackProgressForVideo, useStartPlaybackForVideo, useUpdatePlaybackProgressForVideo } from '@/app/hooks/usePlayback';
 import { useAxiosPrivate } from '@/app/hooks/useAxios';
@@ -203,6 +204,10 @@ const VideoPlayer = ({ video, ref }: Params) => {
   }, [])
 
   const isHls = isArchiveActive(video.status) || video.video_path.endsWith("m3u8");
+  const requiresMediaCredentials =
+    isArchiveActive(video.status) ||
+    envBool("NEXT_PUBLIC_REQUIRE_LOGIN") ||
+    envBool("NEXT_PUBLIC_FORCE_LOGIN");
 
   const videoSrc = useMemo(() => {
     // Allow for processing videos to be played via HLS from the temp directory if enabled
@@ -229,6 +234,9 @@ const VideoPlayer = ({ video, ref }: Params) => {
     if (video.status !== ArchiveStatus.Completed) return undefined;
     return `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/vod/${video.id}/thumbnails/vtt`;
   }, [video.status, video.id]);
+
+  const chapterVttUrl = useCredentialedVtt(chapterSrc);
+  const thumbnailsVttUrl = useCredentialedVtt(thumbnailsSrc);
 
   const noteBookmarks = useMemo(
     () => extractVideoNoteTimestamps(video.notes, video.id),
@@ -407,7 +415,9 @@ const VideoPlayer = ({ video, ref }: Params) => {
   const mediaProps = {
     ref: player,
     src: videoSrc,
-    crossOrigin: "anonymous" as const,
+    crossOrigin: (requiresMediaCredentials && usesBackendMediaCredentials(videoSrc)
+      ? "use-credentials"
+      : "anonymous") as "use-credentials" | "anonymous",
     playsInline: true,
     autoPlay: autoplayVideo,
     preload: "auto" as const,
@@ -451,20 +461,20 @@ const VideoPlayer = ({ video, ref }: Params) => {
             >
               {isHls ? (
                 <HlsJsVideo {...mediaProps}>
-                  {chapterSrc && (
-                    <track kind="chapters" src={chapterSrc} default />
+                  {chapterVttUrl && (
+                    <track kind="chapters" src={chapterVttUrl} default />
                   )}
-                  {thumbnailsSrc && (
-                    <track kind="metadata" label="thumbnails" src={thumbnailsSrc} default />
+                  {thumbnailsVttUrl && (
+                    <track kind="metadata" label="thumbnails" src={thumbnailsVttUrl} default />
                   )}
                 </HlsJsVideo>
               ) : (
                 <Video {...mediaProps}>
-                  {chapterSrc && (
-                    <track kind="chapters" src={chapterSrc} default />
+                  {chapterVttUrl && (
+                    <track kind="chapters" src={chapterVttUrl} default />
                   )}
-                  {thumbnailsSrc && (
-                    <track kind="metadata" label="thumbnails" src={thumbnailsSrc} default />
+                  {thumbnailsVttUrl && (
+                    <track kind="metadata" label="thumbnails" src={thumbnailsVttUrl} default />
                   )}
                 </Video>
               )}

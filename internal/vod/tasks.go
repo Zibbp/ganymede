@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 	entChannel "github.com/zibbp/ganymede/ent/channel"
 	entVod "github.com/zibbp/ganymede/ent/vod"
+	channelpkg "github.com/zibbp/ganymede/internal/channel"
 	"github.com/zibbp/ganymede/internal/database"
 )
 
@@ -44,6 +45,10 @@ func PruneVideos(ctx context.Context, store *database.Database) error {
 				continue
 			}
 			// check if video is older than retention
+			if channel.RetentionDays > channelpkg.MaxRetentionDays {
+				log.Error().Int64("retention_days", channel.RetentionDays).Str("channel_id", channel.ID.String()).Msg("skipping invalid retention days")
+				break
+			}
 			if video.CreatedAt.Add(time.Duration(channel.RetentionDays) * 24 * time.Hour).Before(time.Now()) {
 				// delete video
 				log.Info().Str("video_id", video.ID.String()).Msg("deleting video as it is older than retention")

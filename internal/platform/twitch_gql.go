@@ -225,7 +225,23 @@ func parsePlaybackAccessTokenResponse(respBytes []byte) (*TwitchGQLPlaybackAcces
 }
 
 func (c *TwitchConnection) TwitchGQLGetMutedSegments(id string) ([]TwitchGQLMutedSegment, error) {
-	body := fmt.Sprintf(`{"operationName":"VideoPlayer_MutedSegmentsAlertOverlay","variables":{"vodID":"%s","includePrivate":false},"extensions":{"persistedQuery":{"version":1,"sha256Hash":"c36e7400657815f4704e6063d265dff766ed8fc1590361c6d71e4368805e0b49"}}}`, id)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"operationName": "VideoPlayer_MutedSegmentsAlertOverlay",
+		"variables": map[string]any{
+			"vodID":          id,
+			"includePrivate": false,
+		},
+		"extensions": map[string]any{
+			"persistedQuery": map[string]any{
+				"version":    1,
+				"sha256Hash": "c36e7400657815f4704e6063d265dff766ed8fc1590361c6d71e4368805e0b49",
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal muted segments request: %w", err)
+	}
+	body := string(bodyBytes)
 	respBytes, err := twitchGQLRequest(body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video muted segments: %w", err)
@@ -241,7 +257,16 @@ func (c *TwitchConnection) TwitchGQLGetMutedSegments(id string) ([]TwitchGQLMute
 }
 
 func (c *TwitchConnection) TwitchGQLGetVideo(id string) (*TwitchGQLVideo, error) {
-	body := fmt.Sprintf(`{"query": "query{video(id:\"%s\"){broadcastType,resourceRestriction{id,type},game{id,name},title,createdAt,seekPreviewsURL}}"}`, id)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"query": `query($id: ID!){video(id:$id){broadcastType,resourceRestriction{id,type},game{id,name},title,createdAt,seekPreviewsURL}}`,
+		"variables": map[string]any{
+			"id": id,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal video request: %w", err)
+	}
+	body := string(bodyBytes)
 	respBytes, err := twitchGQLRequest(body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video muted segments: %w", err)
@@ -257,7 +282,23 @@ func (c *TwitchConnection) TwitchGQLGetVideo(id string) (*TwitchGQLVideo, error)
 }
 
 func (c *TwitchConnection) TwitchGQLGetChapters(id string) ([]TwitchGQLChapterEdge, error) {
-	body := fmt.Sprintf(`{"operationName":"VideoPlayer_ChapterSelectButtonVideo","variables":{"videoID":"%s","includePrivate":false},"extensions":{"persistedQuery":{"version":1,"sha256Hash":"8d2793384aac3773beab5e59bd5d6f585aedb923d292800119e03d40cd0f9b41"}}}`, id)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"operationName": "VideoPlayer_ChapterSelectButtonVideo",
+		"variables": map[string]any{
+			"videoID":        id,
+			"includePrivate": false,
+		},
+		"extensions": map[string]any{
+			"persistedQuery": map[string]any{
+				"version":    1,
+				"sha256Hash": "8d2793384aac3773beab5e59bd5d6f585aedb923d292800119e03d40cd0f9b41",
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal chapters request: %w", err)
+	}
+	body := string(bodyBytes)
 	respBytes, err := twitchGQLRequest(body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video chapters: %w", err)
@@ -274,18 +315,31 @@ func (c *TwitchConnection) TwitchGQLGetChapters(id string) ([]TwitchGQLChapterEd
 
 // TwitchGQLGetPlaybackAccessToken retrieves the playback access token for a live stream.
 func (c *TwitchConnection) TwitchGQLGetPlaybackAccessToken(channel string) (*TwitchGQLPlaybackAccessToken, error) {
-	// TODO: remove hardcoded options in the future if used for other functions
-	body := fmt.Sprintf(`{
+	const playbackAccessTokenQuery = `query PlaybackAccessToken($isLive: Boolean!, $login: String!, $isVod: Boolean!, $vodID: ID!, $playerType: String!) {
+streamPlaybackAccessToken(channelName: $login, params: {platform: "web", playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isLive) {
+value
+signature
+}
+videoPlaybackAccessToken(id: $vodID, params: {platform: "web", playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isVod) {
+value
+signature
+}
+}`
+	bodyBytes, err := json.Marshal(map[string]any{
 		"operationName": "PlaybackAccessToken",
-		"variables": {
-			"isLive": true,
-			"login": "%s",
-			"isVod": false,
-			"vodID": "",
-			"playerType": "site"
+		"variables": map[string]any{
+			"isLive":     true,
+			"login":      channel,
+			"isVod":      false,
+			"vodID":      "",
+			"playerType": "site",
 		},
-		"query": "query PlaybackAccessToken($isLive: Boolean!, $login: String!, $isVod: Boolean!, $vodID: ID!, $playerType: String!) {\nstreamPlaybackAccessToken(channelName: $login, params: {platform: \"web\", playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isLive) {\nvalue\nsignature\n}\nvideoPlaybackAccessToken(id: $vodID, params: {platform: \"web\", playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isVod) {\nvalue\nsignature\n}\n}"
-	}`, channel)
+		"query": playbackAccessTokenQuery,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal playback access token request: %w", err)
+	}
+	body := string(bodyBytes)
 
 	twitchToken := config.Get().Parameters.TwitchToken
 	if twitchToken != "" {
