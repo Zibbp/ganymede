@@ -1,11 +1,17 @@
 ARG TWITCHDOWNLOADER_VERSION="1.56.7"
+ARG TWITCHDOWNLOADER_SHA256_X64="a56853b291b096687c3bb67f747959cea9b58695fb578a4e5719315f14931926"
+ARG TWITCHDOWNLOADER_SHA256_ARM64="75973c20d80ef4289c4db5065bd17148115d3e01e718b326d097a71113f73d7f"
 ARG YT_DLP_VERSION="2026.12.12"
+ARG YT_DLP_COMMIT="86991dfea6bcfd83eb25c29579026f60460aed13"
 ARG FFMPEG_VERSION="9.1"
+ARG GOSU_VERSION="1.20"
+ARG GOSU_SHA256_X64="b1892636c281590f34bc63c1118f058cd9de66c4ea463772e3909672d8b302ac"
+ARG GOSU_SHA256_ARM64="c216cb762520edb5ab0acb21cb9bc4bcc5f1544d365e8952a21514f04ea233ee"
 
 #
 # API Build
 #
-FROM golang:1.27-bookworm AS build-api
+FROM golang:1.27.5-bookworm AS build-api
 ARG GIT_SHA
 ARG GIT_TAG
 ENV GIT_SHA=$GIT_SHA
@@ -22,15 +28,17 @@ RUN make build_server build_worker
 #
 FROM python:3.15-bookworm AS build-yt-dlp
 ARG YT_DLP_VERSION
+ARG YT_DLP_COMMIT
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git build-essential libffi-dev libssl-dev python3-dev zip pandoc \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install requests --break-system-packages
-# Clone yt-dlp repository
-RUN git clone --depth 1 --branch ${YT_DLP_VERSION} https://github.com/yt-dlp/yt-dlp.git /app/yt-dlp
+RUN pip install --no-cache-dir requests==2.34.2 --break-system-packages
+# Clone yt-dlp at the pinned commit and verify the expected commit hash.
+RUN git clone --depth 1 --branch ${YT_DLP_VERSION} https://github.com/yt-dlp/yt-dlp.git /app/yt-dlp \
+    && test "$(git -C /app/yt-dlp rev-parse HEAD)" = "${YT_DLP_COMMIT}"
 # Copy patch for Twitch Ganymede 
 #COPY ganymede_twitch_yt_dlp_git.patch /tmp/ganymede_twitch_yt_dlp_git.patch
 WORKDIR /app/yt-dlp
@@ -50,17 +58,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip git ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Download TwitchDownloader for the correct platform
+# Download TwitchDownloader for the correct platform and verify its digest.
 ARG TWITCHDOWNLOADER_VERSION
-ENV TWITCHDOWNLOADER_URL=https://github.com/lay295/TwitchDownloader/releases/download/${TWITCHDOWNLOADER_VERSION}/TwitchDownloaderCLI-${TWITCHDOWNLOADER_VERSION}-Linux-x64.zip
+ARG TWITCHDOWNLOADER_SHA256_X64
+ARG TWITCHDOWNLOADER_SHA256_ARM64
 
-
-RUN if [ "$(uname -m)" = "aarch64" ]; then \
-    TWITCHDOWNLOADER_URL=https://github.com/lay295/TwitchDownloader/releases/download/${TWITCHDOWNLOADER_VERSION}/TwitchDownloaderCLI-${TWITCHDOWNLOADER_VERSION}-LinuxArm64.zip; \
-    fi && \
-    echo "Download URL: $TWITCHDOWNLOADER_URL" && \
-    curl -L $TWITCHDOWNLOADER_URL -o twitchdownloader.zip && \
-    unzip twitchdownloader.zip && \
+RUN set -eux; \
+    case "$(uname -m)" in \
+      x86_64) TWITCHDOWNLOADER_URL="https://github.com/lay295/TwitchDownloader/releases/download/${TWITCHDOWNLOADER_VERSION}/TwitchDownloaderCLI-${TWITCHDOWNLOADER_VERSION}-Linux-x64.zip"; TWITCHDOWNLOADER_SHA256="${TWITCHDOWNLOADER_SHA256_X64}" ;; \
+      aarch64) TWITCHDOWNLOADER_URL="https://github.com/lay295/TwitchDownloader/releases/download/${TWITCHDOWNLOADER_VERSION}/TwitchDownloaderCLI-${TWITCHDOWNLOADER_VERSION}-LinuxArm64.zip"; TWITCHDOWNLOADER_SHA256="${TWITCHDOWNLOADER_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    echo "Download URL: $TWITCHDOWNLOADER_URL"; \
+    curl -fSL "$TWITCHDOWNLOADER_URL" -o twitchdownloader.zip; \
+    echo "${TWITCHDOWNLOADER_SHA256}  twitchdownloader.zip" | sha256sum -c -; \
+    unzip twitchdownloader.zip; \
     rm twitchdownloader.zip
 
 # Install yt-dlp
@@ -117,7 +129,7 @@ WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN \
     if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
-    elif [ -f package-lock.json ]; then npm ci --force; \
+    elif [ -f package-lock.json ]; then npm ci; \
     elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
     else echo "Lockfile not found." && exit 1; \
     fi
@@ -143,7 +155,7 @@ RUN \
 #
 # Tests stage. Includes dependencies required for tests
 #
-FROM golang:1.27-bookworm AS tests
+FROM golang:1.27.5-bookworm AS tests
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip make git libicu72 libfontconfig1
 
@@ -161,6 +173,10 @@ RUN chmod +x /usr/local/bin/TwitchDownloaderCLI
 # Copy and install yt-dlp
 COPY --from=tools /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
 
+# Node runtime copied from the pinned official image instead of piping a
+# remote install script into bash.
+FROM node:26-bookworm-slim AS node-runtime
+
 # Production stage
 FROM debian:bookworm-slim
 
@@ -170,28 +186,27 @@ WORKDIR /opt/app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip fontconfig tzdata procps supervisor \
     fonts-noto-core fonts-noto-cjk fonts-noto-extra fonts-inter \
-    curl libicu72 \
+    curl ca-certificates libicu72 \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf python3 /usr/bin/python
 
-# Install gosu
-RUN curl -LO https://github.com/tianon/gosu/releases/latest/download/gosu-$(dpkg --print-architecture | awk -F- '{ print $NF }') \
-    && chmod 0755 gosu-$(dpkg --print-architecture | awk -F- '{ print $NF }') \
-    && mv gosu-$(dpkg --print-architecture | awk -F- '{ print $NF }') /usr/local/bin/gosu
+# Install gosu from a pinned release with architecture-specific checksums.
+ARG GOSU_VERSION
+ARG GOSU_SHA256_X64
+ARG GOSU_SHA256_ARM64
+RUN set -eux; \
+    case "$(uname -m)" in \
+      x86_64) GOSU_ASSET="gosu-amd64"; GOSU_SHA256="${GOSU_SHA256_X64}" ;; \
+      aarch64) GOSU_ASSET="gosu-arm64"; GOSU_SHA256="${GOSU_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl -fSL "https://github.com/tianon/gosu/releases/download/${GOSU_VERSION}/${GOSU_ASSET}" -o /usr/local/bin/gosu; \
+    echo "${GOSU_SHA256}  /usr/local/bin/gosu" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/gosu
 
-# Install node for frontend
-ENV NODE_VERSION=22.x \
-    DEBIAN_FRONTEND=noninteractive
-
-# Install required packages, add NodeSource repository, and install Node.js
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    gnupg \
-    && curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION} | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
-RUN node --version && npm --version
+# Install Node.js runtime for the frontend.
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+RUN node --version
 
 # Setup user
 RUN useradd -u 911 -d /data abc && usermod -a -G users abc

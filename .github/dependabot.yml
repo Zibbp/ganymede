@@ -21,7 +21,7 @@ updates:
     directory: ".devcontainer/"
     schedule:
       interval: "weekly"
-  # - package-ecosystem: "npm"
-  #   directory: "/frontend"
-  #   schedule:
-  #     interval: "weekly"
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"

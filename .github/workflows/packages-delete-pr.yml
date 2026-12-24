@@ -2,6 +2,8 @@ name: Cleanup Pull Request Images
 on:
   pull_request:
     types: [closed]
+permissions: {}
+
 jobs:
   delete-pr-images:
     name: Cleanup PR Packages

@@ -5,16 +5,15 @@
 # `node` is missing in a non-interactive context, use `mise exec -- go ...`.
 
 [tools]
-# Match CI's test image (golang:1.27-bookworm) and the devcontainer image;
+# Match CI's test image (golang:1.27.5-bookworm) and the devcontainer image;
 # go.mod's `go 1.26.0` stays the minimum required version.
-go = "1.27"
+go = "1.27.5"
 node = "26"
 # ffmpeg and ffprobe for the host-native API. Media processing still runs in
 # the pinned image, so keep it on the same major version as the image.
 ffmpeg = "9.0.0"
-# Pin to what golangci-lint-action's `version: latest` currently resolves so
-# local findings match CI. Must stay on the v2 line while .golangci.yml is
-# `version: "2"`.
+# Pin to the same version as golangci-lint-action in CI so local findings
+# match CI. Must stay on the v2 line while .golangci.yml is `version: "2"`.
 golangci-lint = "2.15.0"
 # Dev binaries via mise's go: backend instead of `make dev_setup`, keeping the
 # host GOPATH clean and versions project-scoped.
@@ -43,7 +42,7 @@ run = [
   "docker compose up -d --wait db || echo 'WARNING: could not start the dev database; is Docker running? Start it later with mise run db'",
   "test -f .env || cp .env.dev.example .env",
   "mkdir -p tmp dev/videos dev/temp dev/logs dev/config",
-  "npm --prefix frontend install --force",
+  "npm --prefix frontend install",
   "grep -q '^TWITCH_CLIENT_ID=.' .env && grep -q '^TWITCH_CLIENT_SECRET=.' .env || echo 'WARNING: TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET are empty in .env; the server will refuse to start until you set them (https://dev.twitch.tv/console/apps/create)'",
 ]
 
