@@ -15,7 +15,7 @@
     "@mantine/dates": "^9.8.2",
     "@mantine/form": "^9.8.2",
     "@mantine/hooks": "^9.8.2",
-    "@mantine/notifications": "^9.8.2",
+    "@mantine/notifications": "^9.9.1",
     "@tabler/icons-react": "^3.52.0",
     "@tanstack/react-query": "^5.108.2",
     "@tanstack/react-query-devtools": "^5.108.2",
