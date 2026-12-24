@@ -31,6 +31,7 @@ Ganymede allows archiving of past streams (VODs) and live streams with a real-ti
 - 'Watched channels'
   - Allows watching channels for archiving past broadcasts and live streams. Includes advanced filtering options.
 - Twitch VOD/Livestream support.
+- Kick livestream support (live video and chat; see [Supported Platforms](#supported-platforms)).
 - Full VOD, Channel, and User management.
 - Custom post-download video FFmpeg parameters.
 - Custom chat render parameters.
@@ -39,6 +40,37 @@ Ganymede allows archiving of past streams (VODs) and live streams with a real-ti
 - Recoverable queue system.
 - Playback / progress saving.
 - Playlists.
+
+## Supported Platforms
+
+| Feature                                   | Twitch | Kick |
+| ----------------------------------------- | :----: | :--: |
+| Live stream video                         |   ✅   |  ✅  |
+| Live chat                                 |   ✅   |  ✅  |
+| Past broadcasts (VODs)                    |   ✅   |  ❌  |
+| Clips                                     |   ✅   |  ❌  |
+| Watched channels: live streams            |   ✅   |  ✅  |
+| Watched channels: VODs and clips          |   ✅   |  ❌  |
+| Live title and category filters           |   ✅   | ✅ ¹ |
+| Title and thumbnail updates while live    |   ✅   |  ✅  |
+| Category chapters for live archives       |   ✅   |  ✅  |
+| Chat playback                             |   ✅   |  ✅  |
+| Platform emotes and badges                |   ✅   |  ✅  |
+| 7TV, BTTV and FFZ emotes                  |   ✅   |  ❌  |
+| Chat rendering to video                   |   ✅   |  ❌  |
+| Live stream proxies                       |   ✅   |  ❌  |
+
+¹ Categories are matched by name. The category list comes from Twitch; type a name to add a Kick-only category.
+
+### Kick
+
+Kick channels can be added from **Admin → Channels → Add** by choosing the Kick platform and entering the channel slug (`kick.com/<slug>`), then watched like any other channel. No credentials are required.
+
+- Live streams are captured with the same FFmpeg/HLS pipeline as Twitch; live chat (with emotes and badges embedded for offline playback) is recorded from Kick's chat websocket.
+- Mature (18+) streams are recorded as well; Kick serves their playback and chat without a login.
+- Kick VODs and clips are not archived, and chat rendering to video (TwitchDownloader) is not available for Kick.
+- Kick exposes no public API for playback or chat, so Ganymede uses the same web endpoints as kick.com and Streamlink. Changes on Kick's side may require an update; failures only affect Kick channels.
+- A Kick channel whose name already exists as a Twitch channel is stored as `<slug>_kick` with its own folder. Add the Twitch channel first when both exist; the reverse order is rejected with an explanatory error.
 
 ## Documentation
 

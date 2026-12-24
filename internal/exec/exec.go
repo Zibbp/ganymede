@@ -13,6 +13,7 @@ import (
 	osExec "os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -123,6 +124,19 @@ func appendFFmpegLiveOutputStreamArgs(args []string, audioOnly bool) []string {
 		"-ignore_unknown",
 		"-c", "copy",
 	)
+}
+
+func liveCaptureQuality(target string, qualities []string, isKick bool) (string, bool) {
+	quality := utils.SelectClosestQuality(target, qualities)
+	if quality == "audio" {
+		quality = "audio_only"
+	}
+	audioOnly := quality == "audio_only"
+	// Kick may only publish muxed renditions. Map just the audio from the smallest one.
+	if isKick && audioOnly && !slices.Contains(qualities, quality) {
+		quality = utils.SelectClosestQuality("160p", qualities)
+	}
+	return quality, audioOnly
 }
 
 // buildLiveHlsCaptureFFmpegArgs returns ffmpeg args for live HLS (fmp4) capture.
@@ -319,7 +333,9 @@ func DownloadTwitchVideo(ctx context.Context, video ent.Vod) (err error) {
 	return nil
 }
 
-func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Channel, startChat chan bool) (err error) {
+// onCaptureStart, if non-nil, receives the stream's program date-time of the
+// first captured segment (Kick only).
+func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Channel, startChat chan bool, onCaptureStart func(time.Time)) (err error) {
 	video.Edges.Channel = &channel
 	env := config.GetEnvConfig()
 	taskLog, err := openTaskLog(env.LogsDir, video.ID.String(), "video", string(utils.TaskDownloadLiveVideo))
@@ -345,7 +361,9 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 	twitchURL := utils.CreateTwitchURL(video.ExtID, video.Type, channel.Name)
 
 	// Handle proxy setting
-	proxyEnabled := config.Get().Livestream.ProxyEnabled
+	// Twitch HLS proxies do not apply to other platforms.
+	isKick := channel.Platform == utils.PlatformKick
+	proxyEnabled := config.Get().Livestream.ProxyEnabled && !isKick
 	whitelistedChannels := config.Get().Livestream.ProxyWhitelist // list of channels that are whitelisted from using proxy
 	if proxyEnabled {
 		if utils.Contains(whitelistedChannels, channel.Name) {
@@ -376,7 +394,13 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 		}
 	}
 
-	if !proxyFound {
+	if !proxyFound && isKick {
+		kc := platform.NewKickConnection()
+		masterPlaylist, err = kc.GetLiveMasterPlaylist(ctx, platform.ChannelLogin(channel.Name, channel.ExtLogin))
+		if err != nil {
+			return fmt.Errorf("failed to get kick stream: %w", err)
+		}
+	} else if !proxyFound {
 		tc := &platform.TwitchConnection{}
 		masterPlaylist, err = tc.GetStream(ctx, channel.Name)
 		if err != nil {
@@ -395,14 +419,8 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 		log.Debug().Str("quality", b).Str("quality_uri", a).Msg("quality uri")
 	}
 
-	closestQuality := utils.SelectClosestQuality(video.Resolution, qualities)
-	log.Info().Str("requested_quality", video.Resolution).Msgf("selected closest quality %s", closestQuality)
-
-	if closestQuality == "audio" {
-		closestQuality = "audio_only"
-	}
-
-	audioOnly := closestQuality == "audio_only"
+	closestQuality, audioOnly := liveCaptureQuality(video.Resolution, qualities, isKick)
+	log.Info().Str("requested_quality", video.Resolution).Str("input_quality", closestQuality).Bool("audio_only", audioOnly).Msg("selected live rendition")
 
 	// Live temp capture is HLS (fmp4); MP4 is exported later if configured.
 	if err := utils.CreateDirectory(video.TmpVideoHlsPath); err != nil {
@@ -415,6 +433,9 @@ func DownloadTwitchLiveVideo(ctx context.Context, video ent.Vod, channel ent.Cha
 		return err
 	}
 	defer recoveryProxy.Close()
+	if isKick && onCaptureStart != nil {
+		recoveryProxy.setFirstMediaHook(onCaptureStart)
+	}
 	inputURI, err := recoveryProxy.playlistURL(qualitiesURI[closestQuality])
 	if err != nil {
 		return fmt.Errorf("prepare live HLS source: %w", err)

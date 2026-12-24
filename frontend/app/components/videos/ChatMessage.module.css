@@ -162,3 +162,15 @@
   padding-right: 2px;
   vertical-align: middle;
 }
+.textBadge {
+  background: color-mix(in srgb, var(--mantine-color-gray-5) 20%, transparent);
+  border-radius: 3px;
+  color: var(--mantine-color-gray-2);
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  margin-right: 2px;
+  padding: 0 4px;
+  vertical-align: middle;
+}

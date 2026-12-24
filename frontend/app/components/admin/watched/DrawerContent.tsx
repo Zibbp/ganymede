@@ -160,7 +160,13 @@ const AdminWatchedChannelDrawerContent = ({ watchedChannel: singleWatchedChannel
   const createWatchedChannelMutation = useBulkCreateWatchedChannels();
 
   const handleSubmitForm = async () => {
-    const formValues = form.getValues()
+    const formValues = { ...form.getValues() }
+    if (kickOnly) {
+      formValues.render_chat = false
+      formValues.watch_vod = false
+      formValues.watch_clips = false
+      formValues.clip_resolution = "best"
+    }
 
     try {
       if (mode === WatchedChannelEditMode.Create) {
@@ -325,6 +331,13 @@ const AdminWatchedChannelDrawerContent = ({ watchedChannel: singleWatchedChannel
 
   const { data: channels } = useFetchChannels();
 
+  const selectedChannels = isBulkEdit
+    ? watchedChannels.map((wc) => wc.edges.channel)
+    : watchedChannel ? [watchedChannel.edges.channel]
+    : (channels ?? []).filter((channel) => form.values.channel_ids.includes(channel.id));
+  const hasKick = selectedChannels.some((channel) => channel.platform === "kick");
+  const kickOnly = hasKick && selectedChannels.every((channel) => channel.platform === "kick");
+
   // Derived from the channel query. Channels that are already watched
   // can't be added again.
   const channelSelect: SelectOption[] = useMemo(() => {
@@ -396,12 +409,15 @@ const AdminWatchedChannelDrawerContent = ({ watchedChannel: singleWatchedChannel
           {...form.getInputProps('archive_chat', { type: "checkbox" })}
         />
 
-        <Checkbox
-          mt={5}
-          label={t('renderChatLabel')}
-          key={form.key('render_chat')}
-          {...form.getInputProps('render_chat', { type: "checkbox" })}
-        />
+        {hasKick && <Alert mt={5}>{t('kickLiveOnly')}</Alert>}
+        {!kickOnly && (
+          <Checkbox
+            mt={5}
+            label={t('renderChatLabel')}
+            key={form.key('render_chat')}
+            {...form.getInputProps('render_chat', { type: "checkbox" })}
+          />
+        )}
 
         <Divider my="sm" size="md" />
 
@@ -438,9 +454,9 @@ const AdminWatchedChannelDrawerContent = ({ watchedChannel: singleWatchedChannel
 
         </div>
 
-        <Divider my="sm" size="md" />
+        <Divider hidden={kickOnly} my="sm" size="md" />
 
-        <div>
+        <div hidden={kickOnly}>
           <Title order={3}>{t('videosText')}</Title>
           <Text>{t('videosDescription')}</Text>
           <Text size="xs" fs="italic">
@@ -495,9 +511,9 @@ const AdminWatchedChannelDrawerContent = ({ watchedChannel: singleWatchedChannel
           </Box>
         </div>
 
-        <Divider my="sm" size="md" />
+        <Divider hidden={kickOnly} my="sm" size="md" />
 
-        <div>
+        <div hidden={kickOnly}>
           <Title order={3}>{t('channelClipsText')}</Title>
           <Text>{t('channelClipsDescription')}</Text>
           <Text size="xs">

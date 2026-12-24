@@ -1,13 +1,34 @@
 package channel_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zibbp/ganymede/internal/channel"
+	"github.com/zibbp/ganymede/internal/exec"
+	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/server"
+	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/tests"
 )
+
+type stubChannelPlatform struct {
+	platform.Platform
+	getChannel func(ctx context.Context, channelName *string, channelID *string) (*platform.ChannelInfo, error)
+}
+
+func (s stubChannelPlatform) GetChannel(ctx context.Context, channelName *string, channelID *string) (*platform.ChannelInfo, error) {
+	return s.getChannel(ctx, channelName, channelID)
+}
 
 type ChannelTest struct {
 	App *server.Application
@@ -168,6 +189,102 @@ func (s *ChannelTest) CheckChannelExistsByExtIdTest(t *testing.T) {
 
 	exists = s.App.ChannelService.CheckChannelExistsByExtId("123")
 	assert.False(t, exists)
+}
+
+// TestUpdateChannelImageUsesChannelPlatform verifies Kick channels resolve
+// their own provider, send ext_login, and write into their collision folder.
+func TestUpdateChannelImageUsesChannelPlatform(t *testing.T) {
+	app, err := tests.Setup(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	pngData := []byte("\x89PNG\r\n\x1a\nprofile")
+	webpData, err := base64.StdEncoding.DecodeString("UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoIAAQAAgA0JaACdLoB+AADsAD+8Oj3/yC5YXXI1/8gP+QH/ID/+PIAAAA=")
+	require.NoError(t, err)
+	var imageMu sync.RWMutex
+	imageData := pngData
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		imageMu.RLock()
+		data := imageData
+		imageMu.RUnlock()
+		_, _ = w.Write(data)
+	}))
+	defer imageServer.Close()
+
+	var requestedLogin string
+	var calls int
+	fakeKick := stubChannelPlatform{getChannel: func(ctx context.Context, channelName *string, channelID *string) (*platform.ChannelInfo, error) {
+		calls++
+		require.NotNil(t, channelName)
+		require.Nil(t, channelID)
+		requestedLogin = *channelName
+		return &platform.ChannelInfo{
+			ID:              "kick:123",
+			Login:           "remote-slug",
+			DisplayName:     "Remote Name",
+			ProfileImageURL: imageServer.URL + "/profile",
+		}, nil
+	}}
+	originalRegistry := app.ChannelService.Platforms
+	app.ChannelService.Platforms = platform.NewRegistry(map[utils.VideoPlatform]platform.Platform{
+		utils.PlatformKick: fakeKick,
+	})
+	t.Cleanup(func() { app.ChannelService.Platforms = originalRegistry })
+
+	created, err := app.ChannelService.CreateChannel(channel.Channel{
+		ExtID:       "kick:123",
+		Name:        "collision_kick",
+		DisplayName: "Collision (Kick)",
+		ImagePath:   "/old/profile.png",
+		Platform:    utils.PlatformKick,
+		ExtLogin:    "remote-slug",
+	})
+	require.NoError(t, err)
+
+	basePath := channel.ProfileImageBasePath(created.Name, created.ExtID, created.DisplayName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(basePath), 0o755))
+	pngPath := basePath + ".png"
+	webpPath := basePath + ".webp"
+	require.NoError(t, os.RemoveAll(pngPath))
+	require.NoError(t, os.RemoveAll(webpPath))
+
+	// PNG source keeps the .png extension.
+	require.NoError(t, app.ChannelService.UpdateChannelImage(ctx, created.ID, false))
+	require.Equal(t, 1, calls)
+	require.Equal(t, "remote-slug", requestedLogin)
+	assert.FileExists(t, pngPath)
+	data, err := os.ReadFile(pngPath)
+	require.NoError(t, err)
+	assert.Equal(t, pngData, data)
+	updated, err := app.Database.Client.Channel.Get(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, pngPath, updated.ImagePath)
+
+	// Switching to WebP writes .webp, removes .png, and updates the DB path.
+	imageMu.Lock()
+	imageData = webpData
+	imageMu.Unlock()
+	require.NoError(t, app.ChannelService.UpdateChannelImage(ctx, created.ID, true))
+	require.Equal(t, 2, calls)
+	assert.FileExists(t, webpPath)
+	assert.NoFileExists(t, pngPath)
+	webpFile, err := os.ReadFile(webpPath)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(webpData, webpFile))
+	isWebP, err := exec.IsWebPFile(webpPath)
+	require.NoError(t, err)
+	assert.True(t, isWebP)
+	updated, err = app.Database.Client.Channel.Get(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, webpPath, updated.ImagePath)
+
+	// Unchanged WebP image is not rewritten.
+	infoBefore, err := os.Stat(webpPath)
+	require.NoError(t, err)
+	require.NoError(t, app.ChannelService.UpdateChannelImage(ctx, created.ID, true))
+	infoAfter, err := os.Stat(webpPath)
+	require.NoError(t, err)
+	assert.Equal(t, infoBefore.ModTime(), infoAfter.ModTime())
 }
 
 // func TestPlatformTwitchChannel(t *testing.T) {

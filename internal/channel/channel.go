@@ -1,9 +1,12 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,31 +15,120 @@ import (
 	"github.com/zibbp/ganymede/ent/channel"
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/database"
+	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/storagetemplate"
 	"github.com/zibbp/ganymede/internal/utils"
-	"path/filepath"
 )
 
 type Service struct {
 	Store          *database.Database
 	PlatformTwitch platform.Platform
+	Platforms      platform.Registry
 }
 
 func NewService(store *database.Database, platformTwitch platform.Platform) *Service {
 	return &Service{Store: store, PlatformTwitch: platformTwitch}
 }
 
+func (s *Service) platformFor(channelPlatform utils.VideoPlatform) (platform.Platform, error) {
+	if channelPlatform == "" {
+		channelPlatform = utils.PlatformTwitch
+	}
+	provider, err := s.Platforms.Get(channelPlatform)
+	if err == nil {
+		return provider, nil
+	}
+	if channelPlatform == utils.PlatformTwitch && s.PlatformTwitch != nil {
+		return s.PlatformTwitch, nil
+	}
+	return nil, err
+}
+
+// ProfileImageBasePath resolves the profile image base path (without
+// extension) from stored channel fields so collision-disambiguated channels
+// keep their own folder.
+func ProfileImageBasePath(channelName, channelExtID, channelDisplayName string) string {
+	channelFolderName, err := storagetemplate.GetChannelFolderName(storagetemplate.ChannelTemplateInput{
+		ChannelName:        channelName,
+		ChannelID:          channelExtID,
+		ChannelDisplayName: channelDisplayName,
+	})
+	if err != nil {
+		log.Warn().Err(err).Str("channel", channelName).Msg("error resolving channel folder template, falling back to channel name")
+		channelFolderName = utils.SanitizeFileName(channelName)
+	}
+	return filepath.Join(config.GetEnvConfig().VideosDir, channelFolderName, "profile")
+}
+
+// DownloadProfileImage downloads the platform profile image and keeps WebP
+// assets as .webp while writing other images (including PNG) as .png.
+func DownloadProfileImage(ctx context.Context, imageURL, basePath string, checkIfExists bool) (string, bool, error) {
+	tmpPath := basePath + ".download"
+	_ = os.Remove(tmpPath)
+	if err := utils.DownloadFile(ctx, imageURL, tmpPath); err != nil {
+		return "", false, fmt.Errorf("error downloading channel profile image: %v", err)
+	}
+	defer os.Remove(tmpPath) //nolint:errcheck
+
+	webp, err := exec.IsWebPFile(tmpPath)
+	if err != nil {
+		return "", false, fmt.Errorf("error inspecting channel profile image: %v", err)
+	}
+	finalPath := basePath + ".png"
+	if webp {
+		finalPath = basePath + ".webp"
+	}
+
+	changed := true
+	if checkIfExists {
+		same, compareErr := sameFileContents(tmpPath, finalPath)
+		if compareErr == nil && same {
+			changed = false
+		}
+	}
+	if changed {
+		if err := os.Rename(tmpPath, finalPath); err != nil {
+			return "", false, fmt.Errorf("error saving channel profile image: %v", err)
+		}
+	}
+
+	// Remove the stale sibling so switching between PNG and WebP does not
+	// leave two profile images behind.
+	stalePath := basePath + ".webp"
+	if webp {
+		stalePath = basePath + ".png"
+	}
+	if err := os.Remove(stalePath); err != nil && !os.IsNotExist(err) {
+		log.Debug().Err(err).Str("path", stalePath).Msg("error removing stale channel profile image")
+	}
+	return finalPath, changed, nil
+}
+
+func sameFileContents(a, b string) (bool, error) {
+	aData, err := os.ReadFile(a)
+	if err != nil {
+		return false, err
+	}
+	bData, err := os.ReadFile(b)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(aData, bData), nil
+}
+
 type Channel struct {
-	ID            uuid.UUID `json:"id"`
-	ExtID         string    `json:"ext_id"`
-	Name          string    `json:"name"`
-	DisplayName   string    `json:"display_name"`
-	ImagePath     string    `json:"image_path"`
-	Retention     bool      `json:"retention"`
-	RetentionDays int64     `json:"retention_days"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            uuid.UUID           `json:"id"`
+	ExtID         string              `json:"ext_id"`
+	Name          string              `json:"name"`
+	DisplayName   string              `json:"display_name"`
+	ImagePath     string              `json:"image_path"`
+	Platform      utils.VideoPlatform `json:"platform"`
+	ExtLogin      string              `json:"ext_login"`
+	Retention     bool                `json:"retention"`
+	RetentionDays int64               `json:"retention_days"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+	CreatedAt     time.Time           `json:"created_at"`
 }
 
 // ErrInvalidRetentionDays indicates an invalid channel retention setting.
@@ -66,7 +158,14 @@ func (s *Service) CreateChannel(channelDto Channel) (*ent.Channel, error) {
 		return nil, err
 	}
 
-	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
+	create := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays)
+	if channelDto.Platform != "" {
+		create.SetPlatform(channelDto.Platform)
+	}
+	if channelDto.ExtLogin != "" {
+		create.SetExtLogin(channelDto.ExtLogin)
+	}
+	cha, err := create.Save(context.Background())
 	if err != nil {
 		if _, ok := err.(*ent.ConstraintError); ok {
 			return nil, fmt.Errorf("channel already exists: %v", err)
@@ -185,6 +284,16 @@ func (s *Service) CheckChannelExists(cName string) bool {
 	return true
 }
 
+// CheckChannelDisplayNameExists returns whether a channel uses displayName.
+func (s *Service) CheckChannelDisplayNameExists(ctx context.Context, displayName string) bool {
+	exists, err := s.Store.Client.Channel.Query().Where(channel.DisplayName(displayName)).Exist(ctx)
+	if err != nil {
+		log.Error().Err(err).Msg("error checking channel display name exists")
+		return false
+	}
+	return exists
+}
+
 // CheckChannelExistsByExtId returns a bool whether a channel exists using the external (platform) ID
 func (s *Service) CheckChannelExistsByExtId(id string) bool {
 	_, err := s.Store.Client.Channel.Query().Where(channel.ExtID(id)).Only(context.Background())
@@ -201,23 +310,30 @@ func (s *Service) CheckChannelExistsByExtId(id string) bool {
 }
 
 func (s *Service) PopulateExternalChannelID(ctx context.Context) {
-	channels, err := database.DB().Client.Channel.Query().All(context.Background())
+	channels, err := s.Store.Client.Channel.Query().All(ctx)
 	if err != nil {
 		log.Debug().Err(err).Msg("error getting channels")
+		return
 	}
 
 	for _, c := range channels {
 		if c.ExtID != "" {
 			continue
 		}
-		twitcChannel, err := s.PlatformTwitch.GetChannel(ctx, &c.Name, nil)
+		provider, err := s.platformFor(c.Platform)
 		if err != nil {
-			log.Error().Msg("error getting twitch channel")
+			log.Error().Err(err).Str("channel", c.Name).Msg("error selecting platform for channel")
 			continue
 		}
-		_, err = database.DB().Client.Channel.UpdateOneID(c.ID).SetExtID(twitcChannel.ID).Save(context.Background())
+		login := platform.ChannelLogin(c.Name, c.ExtLogin)
+		platformChannel, err := provider.GetChannel(ctx, &login, nil)
 		if err != nil {
-			log.Error().Err(err).Msg("error updating channel")
+			log.Error().Err(err).Str("channel", c.Name).Msg("error getting channel")
+			continue
+		}
+		_, err = s.Store.Client.Channel.UpdateOneID(c.ID).SetExtID(platformChannel.ID).Save(ctx)
+		if err != nil {
+			log.Error().Err(err).Str("channel", c.Name).Msg("error updating channel")
 			continue
 		}
 		log.Debug().Msgf("updated channel %s", c.Name)
@@ -230,43 +346,38 @@ func (s *Service) UpdateChannelImage(ctx context.Context, channelID uuid.UUID, c
 		return fmt.Errorf("error getting channel: %v", err)
 	}
 
-	// Fetch channel from Twitch API
-	twitchChannel, err := s.PlatformTwitch.GetChannel(ctx, &channel.Name, nil)
+	provider, err := s.platformFor(channel.Platform)
 	if err != nil {
-		return fmt.Errorf("error fetching twitch channel: %v", err)
+		return fmt.Errorf("error selecting platform for channel: %v", err)
 	}
 
-	env := config.GetEnvConfig()
-
-	// Resolve channel folder name from template
-	channelFolderName, chErr := storagetemplate.GetChannelFolderName(storagetemplate.ChannelTemplateInput{
-		ChannelName:        twitchChannel.Login,
-		ChannelID:          twitchChannel.ID,
-		ChannelDisplayName: twitchChannel.DisplayName,
-	})
-	if chErr != nil {
-		log.Warn().Err(chErr).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = utils.SanitizeFileName(twitchChannel.Login)
+	login := platform.ChannelLogin(channel.Name, channel.ExtLogin)
+	platformChannel, err := provider.GetChannel(ctx, &login, nil)
+	if err != nil {
+		return fmt.Errorf("error fetching channel: %v", err)
 	}
 
-	// Download channel profile image
-	imagePath := filepath.Join(env.VideosDir, channelFolderName, "profile.png")
+	basePath := ProfileImageBasePath(channel.Name, channel.ExtID, channel.DisplayName)
+	imagePath, changed, err := DownloadProfileImage(ctx, platformChannel.ProfileImageURL, basePath, checkIfExists)
+	if err != nil {
+		return err
+	}
+	if channel.ImagePath != imagePath {
+		if oldDir, newDir := filepath.Dir(channel.ImagePath), filepath.Dir(imagePath); channel.ImagePath != "" && oldDir == newDir {
+			if removeErr := os.Remove(channel.ImagePath); removeErr != nil && !os.IsNotExist(removeErr) {
+				log.Debug().Err(removeErr).Str("path", channel.ImagePath).Msg("error removing old channel profile image")
+			}
+		}
+		if _, err := s.Store.Client.Channel.UpdateOneID(channel.ID).SetImagePath(imagePath).Save(ctx); err != nil {
+			return fmt.Errorf("error updating channel image path: %v", err)
+		}
+	}
 	if checkIfExists {
-		changed, err := utils.DownloadFileIfChanged(ctx, twitchChannel.ProfileImageURL, imagePath)
-		if err != nil {
-			return fmt.Errorf("error downloading channel profile image: %v", err)
-		}
 		if !changed {
-			log.Debug().Msgf("channel profile image unchanged for channel: %s", twitchChannel.Login)
+			log.Debug().Msgf("channel profile image unchanged for channel: %s", channel.Name)
 		} else {
-			log.Debug().Msgf("channel profile image updated for channel: %s", twitchChannel.Login)
+			log.Debug().Msgf("channel profile image updated for channel: %s", channel.Name)
 		}
-		return nil
-	}
-
-	err = utils.DownloadFile(ctx, twitchChannel.ProfileImageURL, imagePath)
-	if err != nil {
-		return fmt.Errorf("error downloading channel profile image: %v", err)
 	}
 
 	return nil
