@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@mantine/carousel": "^9.8.2",
-    "@mantine/charts": "^9.8.2",
+    "@mantine/charts": "^9.9.1",
     "@mantine/core": "^9.8.2",
     "@mantine/dates": "^9.8.2",
     "@mantine/form": "^9.8.2",
