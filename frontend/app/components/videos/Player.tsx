@@ -203,6 +203,10 @@ const VideoPlayer = ({ video, ref }: Params) => {
   }, [])
 
   const isHls = isArchiveActive(video.status) || video.video_path.endsWith("m3u8");
+  const requiresMediaCredentials =
+    isArchiveActive(video.status) ||
+    env("NEXT_PUBLIC_REQUIRE_LOGIN") === "true" ||
+    env("NEXT_PUBLIC_FORCE_LOGIN") === "true";
 
   const videoSrc = useMemo(() => {
     // Allow for processing videos to be played via HLS from the temp directory if enabled
@@ -407,7 +411,9 @@ const VideoPlayer = ({ video, ref }: Params) => {
   const mediaProps = {
     ref: player,
     src: videoSrc,
-    crossOrigin: "anonymous" as const,
+    crossOrigin: (requiresMediaCredentials
+      ? "use-credentials"
+      : "anonymous") as "use-credentials" | "anonymous",
     playsInline: true,
     autoPlay: autoplayVideo,
     preload: "auto" as const,

@@ -73,7 +73,8 @@ func TestViewTrackerDebounces(t *testing.T) {
 
 func TestCookieSecurityMiddlewareRewritesHTTPSRequest(t *testing.T) {
 	e := echo.New()
-	e.Use(cookieSecurityMiddleware)
+	e.Use(cookieSecurityRequestMiddleware)
+	e.Use(cookieSecurityResponseMiddleware)
 	e.GET("/", func(c echo.Context) error {
 		require.Equal(t, "session=from-host-cookie", c.Request().Header.Get("Cookie"))
 		c.Response().Header().Set("Set-Cookie", "session=abc; Path=/; HttpOnly; SameSite=Lax")

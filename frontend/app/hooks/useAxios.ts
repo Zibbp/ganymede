@@ -16,6 +16,9 @@ const useAxios = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
+  // Public read hooks can hit routes gated by REQUIRE_LOGIN/FORCE_LOGIN, so
+  // always include the session cookie when the API is on another origin.
+  withCredentials: true,
 });
 
 export const useAxiosPrivate = () => {

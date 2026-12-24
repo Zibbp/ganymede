@@ -1,9 +1,6 @@
 package http
 
 import (
-	"bufio"
-	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -40,24 +37,15 @@ func securityHeadersMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// cookieSecurityWriter rewrites the scs session cookie on HTTPS requests to a
-// host-only, Secure __Host- prefixed cookie so a sibling subdomain cannot
-// overwrite it via cookie tossing.
-type cookieSecurityWriter struct {
-	http.ResponseWriter
-	secure      bool
-	wroteHeader bool
-}
-
-func (w *cookieSecurityWriter) rewriteCookies() {
-	if !w.secure {
-		return
-	}
-	headers := w.Header().Values("Set-Cookie")
+// rewriteSecureResponseCookies rewrites the scs session cookie on HTTPS
+// responses to a host-only, Secure __Host- prefixed cookie so a sibling
+// subdomain cannot overwrite it via cookie tossing.
+func rewriteSecureResponseCookies(h http.Header) {
+	headers := h.Values("Set-Cookie")
 	if len(headers) == 0 {
 		return
 	}
-	w.Header().Del("Set-Cookie")
+	h.Del("Set-Cookie")
 	for _, raw := range headers {
 		if strings.HasPrefix(raw, "session=") {
 			raw = "__Host-session=" + strings.TrimPrefix(raw, "session=")
@@ -66,58 +54,14 @@ func (w *cookieSecurityWriter) rewriteCookies() {
 				raw += "; Secure"
 			}
 		}
-		w.Header().Add("Set-Cookie", raw)
+		h.Add("Set-Cookie", raw)
 	}
 }
 
-func (w *cookieSecurityWriter) WriteHeader(statusCode int) {
-	if !w.wroteHeader {
-		w.rewriteCookies()
-		w.wroteHeader = true
-	}
-	w.ResponseWriter.WriteHeader(statusCode)
-}
-
-func (w *cookieSecurityWriter) Write(p []byte) (int, error) {
-	if !w.wroteHeader {
-		w.rewriteCookies()
-		w.wroteHeader = true
-	}
-	return w.ResponseWriter.Write(p)
-}
-
-func (w *cookieSecurityWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *cookieSecurityWriter) Flush() {
-	if !w.wroteHeader {
-		w.rewriteCookies()
-		w.wroteHeader = true
-	}
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
-}
-
-func (w *cookieSecurityWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("response writer does not support hijacking")
-	}
-	return hijacker.Hijack()
-}
-
-func (w *cookieSecurityWriter) Push(target string, opts *http.PushOptions) error {
-	if pusher, ok := w.ResponseWriter.(http.Pusher); ok {
-		return pusher.Push(target, opts)
-	}
-	return http.ErrNotSupported
-}
-
-// cookieSecurityMiddleware maps __Host-session cookies to scs's configured
-// session cookie name on secure requests and marks the Set-Cookie header
-// Secure. Plain HTTP development/local deployments continue using the
-// unprefixed cookie so behavior is unchanged there.
-func cookieSecurityMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+// cookieSecurityRequestMiddleware maps __Host-session cookies to scs's
+// configured session cookie name on secure requests. Plain HTTP
+// development/local deployments continue using the unprefixed cookie.
+func cookieSecurityRequestMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		req := c.Request()
 		if !isSecureRequest(req) {
@@ -162,7 +106,21 @@ func cookieSecurityMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			}
 			req.Header.Set("Cookie", strings.Join(rewritten, "; "))
 		}
-		c.Response().Writer = &cookieSecurityWriter{ResponseWriter: c.Response().Writer, secure: true}
+		return next(c)
+	}
+}
+
+// cookieSecurityResponseMiddleware registers the Set-Cookie rewriting hook
+// after the session middleware's own Before hook so the session cookie is
+// committed before it is rewritten. No ResponseWriter wrapper is needed,
+// preserving streaming, hijacking, and file-serving behavior.
+func cookieSecurityResponseMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if isSecureRequest(c.Request()) {
+			c.Response().Before(func() {
+				rewriteSecureResponseCookies(c.Response().Header())
+			})
+		}
 		return next(c)
 	}
 }

@@ -126,9 +126,8 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 	h.Server.Use(securityHeadersMiddleware)
 	h.Server.Use(middleware.BodyLimit("10M"))
 
-	// Wrap responses before the session middleware so HTTPS deployments use
-	// Secure, __Host-prefixed session cookies without breaking HTTP dev use.
-	h.Server.Use(cookieSecurityMiddleware)
+	// Map __Host-session cookies before the session middleware reads them.
+	h.Server.Use(cookieSecurityRequestMiddleware)
 
 	// Enable gzip compression for API routes only.
 	//
@@ -165,6 +164,9 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 		SessionManager: sessionManager,
 		Skipper:        sessionSkipper,
 	}))
+
+	// Rewrite Set-Cookie after the session middleware's commit hook on HTTPS.
+	h.Server.Use(cookieSecurityResponseMiddleware)
 
 	// Middleware
 	h.Server.Validator = &utils.CustomValidator{Validator: validator.New()}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -145,7 +146,27 @@ func (s *Service) ReadLogFile(c echo.Context, qID uuid.UUID, logType string) ([]
 	if q.Edges.Vod == nil {
 		return nil, fmt.Errorf("queue %s has no associated vod", qID)
 	}
-	path := fmt.Sprintf("%s/%s-%s.log", env.LogsDir, q.Edges.Vod.ID, logType)
+	// Map the validated type to a fixed file suffix so no request string is
+	// ever incorporated into a filesystem path.
+	var suffix string
+	switch logType {
+	case "video":
+		suffix = "video"
+	case "video-convert":
+		suffix = "video-convert"
+	case "chat":
+		suffix = "chat"
+	case "chat-render":
+		suffix = "chat-render"
+	case "chat-convert":
+		suffix = "chat-convert"
+	default:
+		return nil, fmt.Errorf("invalid log type: %s", logType)
+	}
+	path := filepath.Join(env.LogsDir, fmt.Sprintf("%s-%s.log", q.Edges.Vod.ID, suffix))
+	if err := utils.ValidatePathWithinRoots(path, env.LogsDir); err != nil {
+		return nil, fmt.Errorf("invalid log path: %w", err)
+	}
 	return readLogTail(path)
 }
 

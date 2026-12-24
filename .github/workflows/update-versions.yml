@@ -46,8 +46,8 @@ jobs:
           # Pin the exact yt-dlp commit and TwitchDownloader asset digests so
           # the Dockerfile checksum/commit verification stays in sync.
           yt_dlp_commit="$(gh api "repos/yt-dlp/yt-dlp/commits/${yt_dlp_version}" --jq '.sha')"
-          td_x64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" --jq '.assets[] | select(.name == "TwitchDownloaderCLI-${twitchdownloader_version}-Linux-x64.zip") | .digest' | sed 's/^sha256://')"
-          td_arm64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" --jq '.assets[] | select(.name == "TwitchDownloaderCLI-${twitchdownloader_version}-LinuxArm64.zip") | .digest' | sed 's/^sha256://')"
+          td_x64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" | jq -er --arg asset "TwitchDownloaderCLI-${twitchdownloader_version}-Linux-x64.zip" '.assets[] | select(.name == $asset) | .digest' | sed 's/^sha256://')"
+          td_arm64_digest="$(gh api "repos/lay295/TwitchDownloader/releases/tags/${twitchdownloader_version}" | jq -er --arg asset "TwitchDownloaderCLI-${twitchdownloader_version}-LinuxArm64.zip" '.assets[] | select(.name == $asset) | .digest' | sed 's/^sha256://')"
 
           printf 'Latest yt-dlp: %s (%s)\n' "${yt_dlp_version}" "${yt_dlp_commit}"
           printf 'Latest TwitchDownloader: %s\n' "${twitchdownloader_version}"

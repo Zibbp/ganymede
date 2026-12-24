@@ -186,7 +186,7 @@ WORKDIR /opt/app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip fontconfig tzdata procps supervisor \
     fonts-noto-core fonts-noto-cjk fonts-noto-extra fonts-inter \
-    curl ca-certificates libicu72 \
+    curl ca-certificates libicu72 libatomic1 libstdc++6 libgcc-s1 \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf python3 /usr/bin/python
 

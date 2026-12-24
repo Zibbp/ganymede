@@ -79,11 +79,16 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
 
   const isHls = src.endsWith(".m3u8");
   const chapterSrc = `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/chapter/video/${vodId}/webvtt`;
+  const requiresMediaCredentials =
+    env("NEXT_PUBLIC_REQUIRE_LOGIN") === "true" ||
+    env("NEXT_PUBLIC_FORCE_LOGIN") === "true";
 
   const mediaProps = {
     ref: videoEl,
     src,
-    crossOrigin: "anonymous" as const,
+    crossOrigin: (requiresMediaCredentials
+      ? "use-credentials"
+      : "anonymous") as "use-credentials" | "anonymous",
     onCanPlay: () => setCanPlay(true),
     playsInline: true,
     muted,
