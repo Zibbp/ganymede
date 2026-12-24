@@ -1,4 +1,5 @@
 import { Badge, Comment, Emote, GanymedeChatMessageKind, GanymedeFormattedBadge, GanymedeFormattedMessageFragment, GanymedeFormattedMessageType } from "../hooks/useChat"
+import { embeddedImageUrl } from "./embeddedImage";
 
 const IGNORED_BADGES: ReadonlySet<string> = new Set(['no_audio', 'no_video', 'predictions']);
 const SUBSCRIPTION_BADGES: ReadonlySet<string> = new Set(['subscriber', 'sub-gifter', 'sub_gifter', 'bits']);
@@ -43,7 +44,7 @@ const getBadgesToFormattedComment = (
         _id: badge._id,
         id: badge._id,
         version: badge.version,
-        title: badgeMap?.title || '',
+        title: badgeMap?.title || badge._id,
         url: badgeMap?.image_url_1x || '',
       };
     });
@@ -68,7 +69,7 @@ const getEmotesToFormattedComment = (
           type: GanymedeFormattedMessageType.Emote,
           text: fragment.text,
           url: emote.type === "embed"
-            ? `data:image/png;base64,${emote.url}`
+            ? embeddedImageUrl(emote.url)
             : emote.url,
           emote,
         }];
@@ -81,7 +82,7 @@ const getEmotesToFormattedComment = (
             type: GanymedeFormattedMessageType.Emote,
             text: word,
             url: thirdPartyEmote.type === "embed"
-              ? `data:image/png;base64,${thirdPartyEmote.url}`
+              ? embeddedImageUrl(thirdPartyEmote.url)
               : thirdPartyEmote.url,
             emote: thirdPartyEmote,
           }

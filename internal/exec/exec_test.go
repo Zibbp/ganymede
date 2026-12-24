@@ -1282,3 +1282,25 @@ func TestSuperviseLiveArchiveCommandResetsTimeoutOnProgress(t *testing.T) {
 		t.Fatalf("superviseLiveArchiveCommand() error = %v, want context deadline", err)
 	}
 }
+
+func TestKickLiveCaptureQuality(t *testing.T) {
+	variants := []string{"chunked", "720p60", "480p30", "360p30", "160p30"}
+	for _, tc := range []struct {
+		target   string
+		variants []string
+		kick     bool
+		want     string
+		audio    bool
+	}{
+		{"audio", variants, true, "160p30", true},
+		{"audio", variants[:1], true, "chunked", true},
+		{"audio", append(variants, "audio_only"), true, "audio_only", true},
+		{"best", variants, true, "chunked", false},
+		{"audio", variants, false, "audio_only", true},
+	} {
+		got, audio := liveCaptureQuality(tc.target, tc.variants, tc.kick)
+		if got != tc.want || audio != tc.audio {
+			t.Errorf("%+v: got %q, audio=%t", tc, got, audio)
+		}
+	}
+}

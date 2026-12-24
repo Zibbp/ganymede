@@ -140,7 +140,7 @@ const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeco
           {comment.ganymede_formatted_badges &&
             comment.ganymede_formatted_badges.map(
               (badge: GanymedeFormattedBadge) => (
-                badge.url && (
+                badge.url ? (
                   <Tooltip key={badge._id} label={badge.title} position="top">
                     <img
                       className={classes.badge}
@@ -149,7 +149,11 @@ const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeco
                       alt={badge.title}
                     />
                   </Tooltip>
-                )
+                ) : badge.title ? (
+                  <Tooltip key={badge._id} label={badge.title} position="top">
+                    <span className={classes.textBadge}>{badge.title}</span>
+                  </Tooltip>
+                ) : null
               )
             )}
         </span>
