@@ -223,12 +223,14 @@ func (h *Handler) StartPlayback(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid video id")
 	}
-	if !playbackViewTracker.allow(clientRateLimitKey(c) + ":" + videoId.String()) {
+	key := clientRateLimitKey(c) + ":" + videoId.String()
+	if !playbackViewTracker.allow(key) {
 		return SuccessResponse(c, "", "ok")
 	}
 
 	err = h.Service.PlaybackService.StartPlayback(c, videoId)
 	if err != nil {
+		playbackViewTracker.release(key)
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 

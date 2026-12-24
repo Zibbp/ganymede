@@ -15,11 +15,13 @@ export default function ForceLogin({ children }: { children: React.ReactNode }) 
   const isAuthPage =
     pathname === "/login" || pathname === "/register" || pathname === "/oauth";
 
-  const isForceLoginEnabled = env("NEXT_PUBLIC_FORCE_LOGIN") || env("NEXT_PUBLIC_REQUIRE_LOGIN");
+  const isForceLoginEnabled =
+    env("NEXT_PUBLIC_FORCE_LOGIN") === "true" ||
+    env("NEXT_PUBLIC_REQUIRE_LOGIN") === "true";
 
   useEffect(() => {
     if (
-      isForceLoginEnabled === "true" &&
+      isForceLoginEnabled &&
       hasHydrated &&
       !isLoading &&
       !isLoggedIn &&
@@ -29,7 +31,7 @@ export default function ForceLogin({ children }: { children: React.ReactNode }) 
     }
   }, [isLoggedIn, isLoading, hasHydrated, isAuthPage, isForceLoginEnabled, router]);
 
-  if (isForceLoginEnabled === "true" && !isAuthPage) {
+  if (isForceLoginEnabled && !isAuthPage) {
     if (!hasHydrated || isLoading || !isLoggedIn) return <div></div>;
   }
 

@@ -9,7 +9,6 @@ import cx from "clsx"
 import Image from 'next/image';
 import { authLogout, UserRole } from '../hooks/useAuthentication';
 import { useRouter } from 'next/navigation';
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { setUserLocale } from '../services/locale';
 import { useTranslations } from 'next-intl';
@@ -38,7 +37,6 @@ export function Navbar() {
   const computedColorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true });
 
   const router = useRouter();
-  const queryClient = useQueryClient();
 
   const [drawerOpened, { toggle: toggleDrawer, close: closeDrawer }] = useDisclosure(false);
   const [adminLinksOpened, { toggle: toggleAdminLinks }] = useDisclosure(false);
@@ -83,7 +81,6 @@ export function Navbar() {
     try {
       await authLogout(); // server-side logout to clear session and cookies
       logout(); // clear store and cached queries/mutations
-      queryClient.clear();
       router.push("/");
     } catch (error) {
       console.error(t('errorLoggingOut'), error);

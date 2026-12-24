@@ -219,46 +219,49 @@ func (s *Service) Login(ctx context.Context, uDto user.User) (*ent.User, error) 
 	return u, nil
 }
 
-func (s *Service) ChangePassword(ctx context.Context, userId uuid.UUID, oldPassword, newPassword string) error {
+func (s *Service) ChangePassword(ctx context.Context, userId uuid.UUID, oldPassword, newPassword string) (*ent.User, error) {
 	// sanity check
 	if oldPassword == newPassword {
-		return fmt.Errorf("new password must be different from old password")
+		return nil, fmt.Errorf("new password must be different from old password")
 	}
 	if err := validatePasswordLength(newPassword); err != nil {
-		return err
+		return nil, err
 	}
 
 	// fetch user
 	u, err := s.Store.Client.User.Query().Where(entUser.ID(userId)).Only(ctx)
 	if err != nil {
-		return fmt.Errorf("error getting user: %v", err)
+		return nil, fmt.Errorf("error getting user: %v", err)
 	}
 
 	// validate old password is correct
 	if err := acquireBcrypt(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	err = bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(oldPassword))
 	releaseBcrypt()
 	if err != nil {
-		return fmt.Errorf("invalid credentials")
+		return nil, fmt.Errorf("invalid credentials")
 	}
 
 	if err := acquireBcrypt(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), 14)
 	releaseBcrypt()
 	if err != nil {
-		return fmt.Errorf("error hashing password: %v", err)
+		return nil, fmt.Errorf("error hashing password: %v", err)
 	}
 
-	_, err = u.Update().SetPassword(string(hashedPassword)).Save(ctx)
+	updated, err := u.Update().
+		SetPassword(string(hashedPassword)).
+		AddSessionGeneration(1).
+		Save(ctx)
 	if err != nil {
-		return fmt.Errorf("error changing password: %v", err)
+		return nil, fmt.Errorf("error changing password: %v", err)
 	}
 
-	return nil
+	return updated, nil
 }
 
 // OAuthUserCheck checks if the user from an OIDC flow needs to be created or updated.

@@ -131,12 +131,6 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 	}
 	env := config.GetEnvConfig()
 
-	// Create temp directory
-	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
-	if err != nil {
-		return err
-	}
-
 	// Derive rootVideoPath from the stored ThumbnailPath (which is always at
 	// {rootVideoPath}/{fileName}-thumbnail.jpg) rather than re-resolving the
 	// channel folder template. This avoids writing sprites to the wrong location
@@ -164,6 +158,17 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 	if err := utils.ValidatePathWithinRoots(spritesDirectory, rootVideoPath); err != nil {
 		return fmt.Errorf("invalid sprites directory: %w", err)
 	}
+
+	// Create temp directory only after all path validation has passed.
+	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.RemoveAll(tmpThumbnailsDirectory); err != nil {
+			log.Debug().Err(err).Str("path", tmpThumbnailsDirectory).Msg("failed to remove temporary thumbnail directory")
+		}
+	}()
 
 	err = os.MkdirAll(spritesDirectory, os.ModePerm)
 	if err != nil {
@@ -221,12 +226,6 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 	_, err = video.Update().SetSpriteThumbnailsEnabled(true).SetSpriteThumbnailsImages(spritePaths).SetSpriteThumbnailsInterval(thumbnailInterval).SetSpriteThumbnailsRows(spriteTilesY).SetSpriteThumbnailsColumns(spriteTilesX).SetSpriteThumbnailsWidth(thumbnailWidth).SetSpriteThumbnailsHeight(thumbnailHeight).Save(ctx)
 	if err != nil {
 		return fmt.Errorf("error updating video: %v", err)
-	}
-
-	// Delete temporary thumbnail directory
-	err = os.RemoveAll(tmpThumbnailsDirectory)
-	if err != nil {
-		return err
 	}
 
 	logger.Info().Str("video_id", video.ID.String()).Msg("generated video thumbnail sprites")

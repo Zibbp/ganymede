@@ -38,3 +38,25 @@ func vodPathSet(vodDto Vod) vods_utility.VodPathSet {
 		TmpVideoHLSPath:         vodDto.TmpVideoHLSPath,
 	}
 }
+
+func canonicalizeVodPaths(vodDto *Vod) {
+	p := vodPathSet(*vodDto).Canonicalize()
+	vodDto.FolderName = p.FolderName
+	vodDto.ThumbnailPath = p.ThumbnailPath
+	vodDto.WebThumbnailPath = p.WebThumbnailPath
+	vodDto.VideoPath = p.VideoPath
+	vodDto.VideoHLSPath = p.VideoHLSPath
+	vodDto.ChatPath = p.ChatPath
+	vodDto.LiveChatPath = p.LiveChatPath
+	vodDto.LiveChatConvertPath = p.LiveChatConvertPath
+	vodDto.ChatVideoPath = p.ChatVideoPath
+	vodDto.InfoPath = p.InfoPath
+	vodDto.CaptionPath = p.CaptionPath
+	vodDto.TmpVideoDownloadPath = p.TmpVideoDownloadPath
+	vodDto.TmpVideoConvertPath = p.TmpVideoConvertPath
+	vodDto.TmpChatDownloadPath = p.TmpChatDownloadPath
+	vodDto.TmpLiveChatDownloadPath = p.TmpLiveChatDownloadPath
+	vodDto.TmpLiveChatConvertPath = p.TmpLiveChatConvertPath
+	vodDto.TmpChatRenderPath = p.TmpChatRenderPath
+	vodDto.TmpVideoHLSPath = p.TmpVideoHLSPath
+}

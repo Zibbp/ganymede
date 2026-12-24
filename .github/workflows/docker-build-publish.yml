@@ -75,7 +75,7 @@ jobs:
           else
             GIT_TAG="dev"
           fi
-          if [[ ! "$GIT_TAG" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          if [[ ! "$GIT_TAG" =~ ^[A-Za-z0-9._+/-]+$ ]]; then
             echo "Invalid GIT_TAG: $GIT_TAG" >&2
             exit 1
           fi

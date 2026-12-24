@@ -123,6 +123,7 @@ func TestVodAndChannelPathValidationHTTP(t *testing.T) {
 			JSON().Object()
 		vodID := created.Path("$.data.id").String().Raw()
 		require.NotEmpty(t, vodID)
+		require.Equal(t, "valid-vod", created.Path("$.data.folder_name").String().Raw())
 
 		badUpdate := req
 		badUpdate.ExtID = "valid-vod-updated"
@@ -149,5 +150,26 @@ func TestVodAndChannelPathValidationHTTP(t *testing.T) {
 			WithJSON(nested).
 			Expect().
 			Status(http.StatusBadRequest)
+	})
+
+	t.Run("http imported vod populates folder name for file deletion", func(t *testing.T) {
+		archiveDir := filepath.Join(videosDir, "security_test_channel", "delete-vod")
+		require.NoError(t, os.MkdirAll(archiveDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(archiveDir, "delete-vod.mp4"), []byte("media"), 0o644))
+		req := makeVodRequest("delete-vod", filepath.Join(archiveDir, "delete-vod.mp4"))
+		created := e.POST("/vod").
+			WithJSON(req).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Object()
+		vodID := created.Path("$.data.id").String().Raw()
+		require.Equal(t, "delete-vod", created.Path("$.data.folder_name").String().Raw())
+
+		e.DELETE("/vod/"+vodID).
+			WithQuery("delete_files", "true").
+			Expect().
+			Status(http.StatusOK)
+		_, err := os.Stat(archiveDir)
+		require.True(t, os.IsNotExist(err), "archive directory should be deleted")
 	})
 }

@@ -3879,6 +3879,24 @@ const docTemplate = `{
                         "description": "Comma-separated archive statuses: queued,running,finalizing,completed,failed",
                         "name": "status",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search query (title, external ID, channel name/ID, or exact VOD/channel UUID)",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: date, views, local_views, created, title, type, locked, storage_size_bytes, channel",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort order: asc or desc",
+                        "name": "order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -5443,12 +5461,12 @@ const docTemplate = `{
                             "type": "boolean"
                         },
                         "temp_dir_critical_threshold_gb": {
-                            "description": "Stop live captures below this much free space (GB).",
+                            "description": "Stop live captures at or below this much free space (GB).",
                             "type": "integer",
                             "minimum": 0
                         },
                         "temp_dir_warning_threshold_gb": {
-                            "description": "Pause new archives below this much free space (GB).",
+                            "description": "Pause new archives at or below this much free space (GB).",
                             "type": "integer",
                             "minimum": 0
                         }

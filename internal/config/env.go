@@ -59,6 +59,7 @@ type EnvConfig struct {
 	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS, default="` // Comma-separated allowed browser origins for credentialed CORS.
 	RequireLogin       bool   `env:"REQUIRE_LOGIN, default=false"`
 	ForceLogin         bool   `env:"FORCE_LOGIN, default=false"`
+	TrustedProxies     string `env:"TRUSTED_PROXIES, default="` // Comma-separated IPs/CIDRs allowed to supply X-Forwarded-For client IPs.
 }
 
 const fileSuffix = "_FILE"

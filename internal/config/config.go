@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/internal/utils"
 )
 
@@ -32,8 +33,8 @@ type Config struct {
 		GenerateSpriteThumbnails   bool `json:"generate_sprite_thumbnails"`                      // Generate sprite thumbnails for scrubbing.
 		GenerateNFOFiles           bool `json:"generate_nfo_files"`                              // Generate Kodi-compatible NFO sidecars for archived videos.
 		StorageCheckEnabled        bool `json:"storage_check_enabled"`                           // Pause new archives when the temp directory is low on space.
-		TempDirWarningThresholdGB  int  `json:"temp_dir_warning_threshold_gb" validate:"gte=0"`  // Pause new archives below this much free space (GB).
-		TempDirCriticalThresholdGB int  `json:"temp_dir_critical_threshold_gb" validate:"gte=0"` // Stop live captures below this much free space (GB).
+		TempDirWarningThresholdGB  int  `json:"temp_dir_warning_threshold_gb" validate:"gte=0"`  // Pause new archives at or below this much free space (GB).
+		TempDirCriticalThresholdGB int  `json:"temp_dir_critical_threshold_gb" validate:"gte=0"` // Stop live captures at or below this much free space (GB).
 	} `json:"archive"`
 	StorageTemplates StorageTemplate `json:"storage_templates"` // Storage folder/file templates.
 	Livestream       struct {
@@ -324,7 +325,7 @@ func saveConfigUnsafe(cfg *Config) error {
 		return err
 	}
 	if err := os.Chmod(configFile, 0600); err != nil {
-		return err
+		log.Warn().Err(err).Str("path", configFile).Msg("failed to enforce config file permissions")
 	}
 	return nil
 }

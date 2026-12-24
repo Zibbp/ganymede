@@ -1,12 +1,14 @@
 package http
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/rs/zerolog/log"
 )
 
 func isSecureRequest(r *http.Request) bool {
@@ -125,13 +127,68 @@ func cookieSecurityResponseMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
+func parseTrustedProxyRanges(raw string) []*net.IPNet {
+	var ranges []*net.IPNet
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			_, ipNet, err := net.ParseCIDR(entry)
+			if err != nil {
+				log.Warn().Err(err).Str("entry", entry).Msg("ignoring invalid TRUSTED_PROXIES CIDR")
+				continue
+			}
+			ranges = append(ranges, ipNet)
+			continue
+		}
+		ip := net.ParseIP(entry)
+		if ip == nil {
+			log.Warn().Str("entry", entry).Msg("ignoring invalid TRUSTED_PROXIES address")
+			continue
+		}
+		bits := 128
+		if ip4 := ip.To4(); ip4 != nil {
+			ip = ip4
+			bits = 32
+		}
+		ranges = append(ranges, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+	}
+	return ranges
+}
+
+// configureTrustedProxies enables X-Forwarded-For extraction only for the
+// explicitly configured proxy addresses, preserving direct socket-peer
+// identity for all other requests.
+func configureTrustedProxies(e *echo.Echo, raw string) {
+	ranges := parseTrustedProxyRanges(raw)
+	if len(ranges) == 0 {
+		e.IPExtractor = echo.ExtractIPDirect()
+		return
+	}
+	options := []echo.TrustOption{
+		echo.TrustLoopback(false),
+		echo.TrustLinkLocal(false),
+		echo.TrustPrivateNet(false),
+	}
+	for _, ipNet := range ranges {
+		options = append(options, echo.TrustIPRange(ipNet))
+	}
+	e.IPExtractor = echo.ExtractIPFromXFFHeader(options...)
+}
+
 // rateLimiter is a small in-memory fixed-window limiter keyed by client IP or
 // an explicit key. Each server instance owns its own limiters.
+const maxTrackedClients = 10000
+
 type rateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]*rateWindow
-	limit   int
-	window  time.Duration
+	mu          sync.Mutex
+	entries     map[string]*rateWindow
+	limit       int
+	window      time.Duration
+	nextCleanup time.Time
+	maxEntries  int
 }
 
 type rateWindow struct {
@@ -140,7 +197,12 @@ type rateWindow struct {
 }
 
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
-	return &rateLimiter{entries: make(map[string]*rateWindow), limit: limit, window: window}
+	return &rateLimiter{
+		entries:    make(map[string]*rateWindow),
+		limit:      limit,
+		window:     window,
+		maxEntries: maxTrackedClients,
+	}
 }
 
 func (l *rateLimiter) allow(key string) bool {
@@ -159,15 +221,24 @@ func (l *rateLimiter) add(key string, increment bool) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if len(l.entries) > 10000 {
+	if l.nextCleanup.IsZero() || now.After(l.nextCleanup) {
 		for k, w := range l.entries {
-			if now.After(w.reset) {
+			if !now.Before(w.reset) {
 				delete(l.entries, k)
 			}
 		}
+		l.nextCleanup = now.Add(l.window)
 	}
 	w, ok := l.entries[key]
 	if !ok || now.After(w.reset) {
+		if !ok && len(l.entries) >= l.maxEntries {
+			// Bounded work: evict one entry instead of scanning the map on
+			// every new key once the cardinality limit is reached.
+			for evictKey := range l.entries {
+				delete(l.entries, evictKey)
+				break
+			}
+		}
 		w = &rateWindow{reset: now.Add(l.window)}
 		l.entries[key] = w
 	}
@@ -207,31 +278,52 @@ func clientRateLimitKey(c echo.Context) string {
 // viewTracker debounces view-count increments per client/video pair so the
 // unauthenticated playback-start endpoint cannot be looped to inflate counts.
 type viewTracker struct {
-	mu     sync.Mutex
-	seen   map[string]time.Time
-	window time.Duration
+	mu          sync.Mutex
+	seen        map[string]time.Time
+	window      time.Duration
+	nextCleanup time.Time
+	maxEntries  int
 }
 
 func newViewTracker(window time.Duration) *viewTracker {
-	return &viewTracker{seen: make(map[string]time.Time), window: window}
+	return &viewTracker{
+		seen:       make(map[string]time.Time),
+		window:     window,
+		maxEntries: maxTrackedClients,
+	}
 }
 
 func (v *viewTracker) allow(key string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	now := time.Now()
-	if len(v.seen) > 10000 {
+	if v.nextCleanup.IsZero() || now.After(v.nextCleanup) {
 		for k, t := range v.seen {
-			if now.Sub(t) > v.window {
+			if now.Sub(t) >= v.window {
 				delete(v.seen, k)
 			}
 		}
+		v.nextCleanup = now.Add(v.window)
 	}
 	if t, ok := v.seen[key]; ok && now.Sub(t) < v.window {
 		return false
 	}
+	if _, exists := v.seen[key]; !exists && len(v.seen) >= v.maxEntries {
+		// Bound cardinality even under UUID spam; evicting one entry keeps the
+		// tracking map from growing without scanning on every request.
+		for evictKey := range v.seen {
+			delete(v.seen, evictKey)
+			break
+		}
+	}
 	v.seen[key] = now
 	return true
+}
+
+func (v *viewTracker) release(key string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.seen, key)
 }
 
 var playbackViewTracker = newViewTracker(10 * time.Minute)

@@ -135,3 +135,65 @@ func TestValidatePathWithinRoots(t *testing.T) {
 		})
 	}
 }
+
+func TestArchiveFolderNameFromRoot(t *testing.T) {
+	videosDir := filepath.Join(t.TempDir(), "videos")
+	require.NoError(t, os.MkdirAll(videosDir, 0o755))
+
+	tests := []struct {
+		name    string
+		root    string
+		videos  string
+		want    string
+		wantErr bool
+	}{
+		{
+			name:   "simple channel and archive folder",
+			root:   filepath.Join(videosDir, "channel", "folder"),
+			videos: videosDir,
+			want:   "folder",
+		},
+		{
+			name:   "nested archive folder template",
+			root:   filepath.Join(videosDir, "channel", "2024", "06", "folder"),
+			videos: videosDir,
+			want:   filepath.Join("2024", "06", "folder"),
+		},
+		{
+			name:    "root is videos directory",
+			root:    videosDir,
+			videos:  videosDir,
+			wantErr: true,
+		},
+		{
+			name:    "root has only channel directory",
+			root:    filepath.Join(videosDir, "channel"),
+			videos:  videosDir,
+			wantErr: true,
+		},
+		{
+			name:    "outside videos directory",
+			root:    filepath.Join(t.TempDir(), "channel", "folder"),
+			videos:  videosDir,
+			wantErr: true,
+		},
+		{
+			name:    "empty inputs",
+			root:    "",
+			videos:  videosDir,
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ArchiveFolderNameFromRoot(tt.root, tt.videos)
+			if tt.wantErr {
+				require.Error(t, err)
+				require.ErrorIs(t, err, ErrInvalidPath)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

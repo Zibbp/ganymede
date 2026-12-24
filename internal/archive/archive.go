@@ -100,7 +100,7 @@ func (s *Service) createArchiveRecordsAndEnqueue(ctx context.Context, vodDTO vod
 				return fmt.Errorf("vod already exists")
 			}
 		}
-		v, err := s.VodService.CreateVodWithClient(ctx, txClient, vodDTO, channelID)
+		v, err := s.VodService.CreateVodWithClient(ctx, txClient, tx, vodDTO, channelID)
 		if err != nil {
 			return err
 		}

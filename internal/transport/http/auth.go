@@ -16,7 +16,7 @@ import (
 type AuthService interface {
 	Register(ctx context.Context, userDto user.User) (*ent.User, error)
 	Login(ctx context.Context, userDto user.User) (*ent.User, error)
-	ChangePassword(ctx context.Context, userId uuid.UUID, oldPassword, newPassword string) error
+	ChangePassword(ctx context.Context, userId uuid.UUID, oldPassword, newPassword string) (*ent.User, error)
 	OAuthRedirect(c echo.Context) error
 	OAuthCallback(c echo.Context) (*ent.User, error)
 }
@@ -119,7 +119,7 @@ func (h *Handler) Login(c echo.Context) error {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 
-	h.SessionManager.Put(c.Request().Context(), "user_id", u.ID.String())
+	putSessionUser(c.Request().Context(), u.ID.String(), u.SessionGeneration)
 
 	return SuccessResponse(c, u, "successfully logged in")
 }
@@ -206,7 +206,7 @@ func (h *Handler) ChangePassword(c echo.Context) error {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 
-	err := h.Service.AuthService.ChangePassword(c.Request().Context(), user.ID, changePasswordRequest.OldPassword, changePasswordRequest.NewPassword)
+	updatedUser, err := h.Service.AuthService.ChangePassword(c.Request().Context(), user.ID, changePasswordRequest.OldPassword, changePasswordRequest.NewPassword)
 	if err != nil {
 		if errors.Is(err, internalAuth.ErrTooManyRequests) {
 			return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
@@ -215,6 +215,9 @@ func (h *Handler) ChangePassword(c echo.Context) error {
 			return ErrorResponse(c, http.StatusBadRequest, err.Error())
 		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
+	}
+	if updatedUser == nil {
+		return ErrorResponse(c, http.StatusInternalServerError, "password changed, but failed to load updated user")
 	}
 
 	// Revoke every existing session for this user, then rotate the current
@@ -230,7 +233,7 @@ func (h *Handler) ChangePassword(c echo.Context) error {
 	if err := h.SessionManager.RenewToken(c.Request().Context()); err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, "password changed, but failed to rotate current session")
 	}
-	h.SessionManager.Put(c.Request().Context(), "user_id", user.ID.String())
+	putSessionUser(c.Request().Context(), updatedUser.ID.String(), updatedUser.SessionGeneration)
 
 	return SuccessResponse(c, "", "password changed")
 }
@@ -262,7 +265,7 @@ func (h *Handler) OAuthCallback(c echo.Context) error {
 	if err := h.SessionManager.RenewToken(c.Request().Context()); err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, "failed to rotate session")
 	}
-	h.SessionManager.Put(c.Request().Context(), "user_id", user.ID.String())
+	putSessionUser(c.Request().Context(), user.ID.String(), user.SessionGeneration)
 
 	// redirect to frontend /oauth page to set state in frontend
 	return c.Redirect(http.StatusFound, "/")

@@ -2,13 +2,7 @@ import { AxiosError } from "axios";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getUserInfo, User, UserRole } from "../hooks/useAuthentication";
-import { getQueryClient } from "../get-query-client";
-
-function clearServerCache() {
-  if (typeof window !== "undefined") {
-    getQueryClient().clear();
-  }
-}
+import { resetServerCache } from "../lib/queryCache";
 
 // Literal keys: reading UserRole here would run during module initialization, and this module
 // is in an import cycle with useAuthentication and useAxios, so the enum can still be undefined
@@ -62,7 +56,7 @@ const useAuthStore = create<AuthState>()(
           set({ isLoading: true, error: null });
           const data = await getUserInfo();
           if (get().user?.id && get().user?.id !== data.data.id) {
-            clearServerCache();
+            resetServerCache();
           }
           set({
             user: data.data,
@@ -77,8 +71,11 @@ const useAuthStore = create<AuthState>()(
               ? err.cause.response?.status
               : undefined;
           if (status === 401 || status === 403) {
-            clearServerCache();
+            const hadIdentity = !!get().user?.id || get().isLoggedIn;
             set({ user: null, isLoggedIn: false, isLoading: false, hasHydrated: true, error: null });
+            if (hadIdentity) {
+              resetServerCache();
+            }
             return;
           }
           set({
@@ -102,12 +99,17 @@ const useAuthStore = create<AuthState>()(
 
       // Clear user data on logout
       logout: () => {
-        clearServerCache();
+        const hadIdentity = !!get().user?.id || get().isLoggedIn;
         set({
           user: null,
           isLoggedIn: false,
           error: null,
         });
+        // Skip resets when already anonymous so a 401 from an expected
+        // post-logout refetch cannot loop through cache resets.
+        if (hadIdentity) {
+          resetServerCache();
+        }
       },
 
       // Clear any error messages

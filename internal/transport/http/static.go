@@ -12,8 +12,10 @@ import (
 )
 
 // staticFileHandler serves files below root without directory listings,
-// dotfiles, or symlink escapes. URL prefix is the mounted route prefix.
-func (h *Handler) staticFileHandler(root, urlPrefix string) echo.HandlerFunc {
+// optional dotfile blocking, or symlink escapes. URL prefix is the mounted
+// route prefix. Archive-generated media may legitimately have leading dots
+// (for example a title starting with ".NET"), so video roots allow them.
+func (h *Handler) staticFileHandler(root, urlPrefix string, allowDotfiles bool) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		req := c.Request()
 		if req.Method != http.MethodGet && req.Method != http.MethodHead {
@@ -28,9 +30,11 @@ func (h *Handler) staticFileHandler(root, urlPrefix string) echo.HandlerFunc {
 		if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return echo.NewHTTPError(http.StatusNotFound, "not found")
 		}
-		for _, component := range strings.Split(clean, string(filepath.Separator)) {
-			if strings.HasPrefix(component, ".") {
-				return echo.NewHTTPError(http.StatusNotFound, "not found")
+		if !allowDotfiles {
+			for _, component := range strings.Split(clean, string(filepath.Separator)) {
+				if strings.HasPrefix(component, ".") {
+					return echo.NewHTTPError(http.StatusNotFound, "not found")
+				}
 			}
 		}
 		absRoot, err := filepath.Abs(filepath.Clean(root))
@@ -58,9 +62,8 @@ func (h *Handler) staticFileHandler(root, urlPrefix string) echo.HandlerFunc {
 
 // ServeMedia serves configured media files. Videos remain public reads by
 // design; temp files are additionally protected by auth middleware in routing.
-func (h *Handler) ServeMedia(root, urlPrefix string) echo.HandlerFunc {
-	handler := h.staticFileHandler(root, urlPrefix)
-	return handler
+func (h *Handler) ServeMedia(root, urlPrefix string, allowDotfiles bool) echo.HandlerFunc {
+	return h.staticFileHandler(root, urlPrefix, allowDotfiles)
 }
 
 func modTimeOrZero(info os.FileInfo) time.Time {

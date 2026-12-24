@@ -121,6 +121,7 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 		SessionManager: sessionManager,
 		RiverUIServer:  riverUIServer,
 	}
+	configureTrustedProxies(h.Server, envConfig.TrustedProxies)
 
 	// Request body limits and baseline browser security headers.
 	h.Server.Use(securityHeadersMiddleware)
@@ -259,8 +260,8 @@ func (h *Handler) mapRoutes() {
 	// patterns and http.StripPrefix require the leading slash in every case.
 	videosPrefix := mediaRoutePrefix(env.VideosDir)
 	tempPrefix := mediaRoutePrefix(env.TempDir)
-	videosH := h.ServeMedia(env.VideosDir, videosPrefix)
-	tempH := h.ServeMedia(env.TempDir, tempPrefix)
+	videosH := h.ServeMedia(env.VideosDir, videosPrefix, true)
+	tempH := h.ServeMedia(env.TempDir, tempPrefix, false)
 
 	h.Server.GET(videosPrefix+"/*", videosH, optionalLoginMiddleware)
 	h.Server.HEAD(videosPrefix+"/*", videosH, optionalLoginMiddleware)

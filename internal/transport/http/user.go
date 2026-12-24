@@ -102,7 +102,10 @@ func (h *Handler) UpdateUser(c echo.Context) error {
 	}
 	existing, err := h.Service.UserService.AdminGetUser(c, uID)
 	if err != nil {
-		return ErrorResponse(c, http.StatusNotFound, "user not found")
+		if ent.IsNotFound(err) {
+			return ErrorResponse(c, http.StatusNotFound, "user not found")
+		}
+		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 	roleChange := existing.Role != uDto.Role
 	if (roleChange || existing.Role == utils.AdminRole) && !canManageUserRoles(c) {

@@ -59,7 +59,7 @@ func generateSecureRandomString() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return base64.URLEncoding.EncodeToString(b), nil
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func oauthCookieSecure(c echo.Context) bool {

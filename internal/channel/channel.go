@@ -146,8 +146,17 @@ func (s *Service) DeleteChannel(channelID uuid.UUID) error {
 }
 
 func (s *Service) UpdateChannel(cId uuid.UUID, channelDto Channel) (*ent.Channel, error) {
-	if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
-		return nil, err
+	existing, err := s.Store.Client.Channel.Get(context.Background(), cId)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, fmt.Errorf("channel not found")
+		}
+		return nil, fmt.Errorf("error getting channel: %v", err)
+	}
+	if existing.Retention != channelDto.Retention || existing.RetentionDays != channelDto.RetentionDays {
+		if err := ValidateRetention(channelDto.Retention, channelDto.RetentionDays); err != nil {
+			return nil, err
+		}
 	}
 	cha, err := s.Store.Client.Channel.UpdateOneID(cId).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
 	if err != nil {

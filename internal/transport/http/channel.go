@@ -218,9 +218,6 @@ func (h *Handler) UpdateChannel(c echo.Context) error {
 	if err := c.Validate(ccr); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
-	if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
-		return ErrorResponse(c, http.StatusBadRequest, err.Error())
-	}
 	if err := validateChannelImagePath(ccr.ImagePath); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
@@ -231,8 +228,14 @@ func (h *Handler) UpdateChannel(c echo.Context) error {
 		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
-	if (existing.Retention != ccr.Retention || existing.RetentionDays != ccr.RetentionDays) && !canManageRetention(c) {
-		return ErrorResponse(c, http.StatusForbidden, "administrator privileges are required to change retention settings")
+	retentionChanged := existing.Retention != ccr.Retention || existing.RetentionDays != ccr.RetentionDays
+	if retentionChanged {
+		if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
+		if !canManageRetention(c) {
+			return ErrorResponse(c, http.StatusForbidden, "administrator privileges are required to change retention settings")
+		}
 	}
 	ccDto := channel.Channel{
 		Name:          ccr.Name,

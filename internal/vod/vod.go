@@ -2,6 +2,7 @@ package vod
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/riverqueue/river/rivertype"
@@ -99,17 +101,52 @@ type MutedSegment struct {
 }
 
 func (s *Service) CreateVod(vodDto Vod, cUUID uuid.UUID) (*ent.Vod, error) {
-	return s.CreateVodWithClient(context.Background(), s.Store.Client, vodDto, cUUID)
+	var created *ent.Vod
+	err := s.Store.WithTx(context.Background(), func(txClient *ent.Client, tx *sql.Tx) error {
+		v, err := s.CreateVodWithClient(context.Background(), txClient, tx, vodDto, cUUID)
+		if err != nil {
+			return err
+		}
+		created = v
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
-func (s *Service) CreateVodWithClient(ctx context.Context, client *ent.Client, vodDto Vod, cUUID uuid.UUID) (*ent.Vod, error) {
+func (s *Service) CreateVodWithClient(ctx context.Context, client *ent.Client, tx *sql.Tx, vodDto Vod, cUUID uuid.UUID) (*ent.Vod, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("creating vod requires a transaction")
+	}
 	if vodDto.Status == "" {
 		vodDto.Status = utils.ArchiveCompleted
 	}
+	canonicalizeVodPaths(&vodDto)
 	if err := validateVodPaths(vodDto); err != nil {
 		return nil, fmt.Errorf("error creating vod: %w", err)
 	}
-	if err := checkVodPathConflicts(ctx, client, vodDto.ID, vodDtoToPathSet(vodDto)); err != nil {
+	p := vodDtoToPathSet(vodDto)
+	if vodDto.FolderName == "" && p.HasAnyPaths() {
+		root, rootErr := p.ArchiveRoot()
+		if rootErr != nil {
+			return nil, fmt.Errorf("error creating vod: %w", rootErr)
+		}
+		folderName, folderErr := utils.ArchiveFolderNameFromRoot(root, config.GetEnvConfig().VideosDir)
+		if folderErr != nil {
+			return nil, fmt.Errorf("error creating vod: %w", folderErr)
+		}
+		vodDto.FolderName = folderName
+		p.FolderName = folderName
+	}
+	if err := vods_utility.LockVodChannelRow(ctx, tx, cUUID); err != nil {
+		return nil, fmt.Errorf("error creating vod: %w", err)
+	}
+	if err := vods_utility.LockArchivePath(ctx, tx, p); err != nil {
+		return nil, fmt.Errorf("error creating vod: %w", err)
+	}
+	if err := checkVodPathConflicts(ctx, client, vodDto.ID, p); err != nil {
 		return nil, fmt.Errorf("error creating vod: %w", err)
 	}
 	v, err := client.Vod.Create().SetID(vodDto.ID).SetChannelID(cUUID).SetExtID(vodDto.ExtID).SetExtStreamID(vodDto.ExtStreamID).SetPlatform(vodDto.Platform).SetType(vodDto.Type).SetTitle(vodDto.Title).SetDuration(vodDto.Duration).SetViews(vodDto.Views).SetResolution(vodDto.Resolution).SetStatus(vodDto.Status).SetThumbnailPath(vodDto.ThumbnailPath).SetWebThumbnailPath(vodDto.WebThumbnailPath).SetVideoPath(vodDto.VideoPath).SetChatPath(vodDto.ChatPath).SetChatVideoPath(vodDto.ChatVideoPath).SetInfoPath(vodDto.InfoPath).SetCaptionPath(vodDto.CaptionPath).SetStreamedAt(vodDto.StreamedAt).SetFolderName(vodDto.FolderName).SetFileName(vodDto.FileName).SetLocked(vodDto.Locked).SetNillableNotes(vodDto.Notes).SetTmpVideoDownloadPath(vodDto.TmpVideoDownloadPath).SetTmpVideoConvertPath(vodDto.TmpVideoConvertPath).SetTmpChatDownloadPath(vodDto.TmpChatDownloadPath).SetTmpLiveChatDownloadPath(vodDto.TmpLiveChatDownloadPath).SetTmpLiveChatConvertPath(vodDto.TmpLiveChatConvertPath).SetTmpChatRenderPath(vodDto.TmpChatRenderPath).SetLiveChatPath(vodDto.LiveChatPath).SetLiveChatConvertPath(vodDto.LiveChatConvertPath).SetVideoHlsPath(vodDto.VideoHLSPath).SetTmpVideoHlsPath(vodDto.TmpVideoHLSPath).SetClipVodOffset(vodDto.ClipVodOffset).SetClipExtVodID(vodDto.ClipExtVodID).Save(ctx)
@@ -194,47 +231,98 @@ func (s *Service) DeleteVod(ctx context.Context, vodID uuid.UUID, deleteFiles bo
 }
 
 func (s *Service) UpdateVod(c echo.Context, vodID uuid.UUID, vodDto Vod, cUUID uuid.UUID) (*ent.Vod, error) {
-	existing, err := s.Store.Client.Vod.Get(c.Request().Context(), vodID)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, fmt.Errorf("vod not found")
-		}
-		return nil, fmt.Errorf("error updating vod: %w", err)
-	}
-	p := vodDtoToPathSet(vodDto)
-	if existing.FolderName != "" {
-		p.FolderName = existing.FolderName
-	}
-	if p.HasAnyPaths() {
-		if err := vods_utility.ValidateVodPathSet(p, config.GetEnvConfig()); err != nil {
-			return nil, fmt.Errorf("error updating vod: %w", err)
-		}
-		oldPathSet := vods_utility.VodPathSetFromEntity(existing)
-		if oldRoot, oldErr := oldPathSet.ArchiveRoot(); oldErr == nil {
-			newRoot, newErr := p.ArchiveRoot()
-			if newErr != nil {
-				return nil, fmt.Errorf("error updating vod: %w: %v", utils.ErrInvalidPath, newErr)
+	ctx := c.Request().Context()
+	var updated *ent.Vod
+	err := s.Store.WithTx(ctx, func(txClient *ent.Client, tx *sql.Tx) error {
+		existing, err := txClient.Vod.Get(ctx, vodID)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				return fmt.Errorf("vod not found")
 			}
-			if filepath.Clean(newRoot) != filepath.Clean(oldRoot) {
-				return nil, fmt.Errorf("error updating vod: %w: archive directory cannot be changed through the VOD API", utils.ErrInvalidPath)
+			return fmt.Errorf("error updating vod: %w", err)
+		}
+		canonicalizeVodPaths(&vodDto)
+		p := vodDtoToPathSet(vodDto)
+		if existing.FolderName != "" {
+			p.FolderName = filepath.Clean(existing.FolderName)
+		}
+		if p.HasAnyPaths() {
+			env := config.GetEnvConfig()
+			if err := vods_utility.ValidateVodPathSet(p, env); err != nil {
+				return fmt.Errorf("error updating vod: %w", err)
+			}
+			if p.FolderName == "" {
+				root, rootErr := p.ArchiveRoot()
+				if rootErr != nil {
+					return fmt.Errorf("error updating vod: %w", rootErr)
+				}
+				folderName, folderErr := utils.ArchiveFolderNameFromRoot(root, env.VideosDir)
+				if folderErr != nil {
+					return fmt.Errorf("error updating vod: %w", folderErr)
+				}
+				p.FolderName = folderName
+				vodDto.FolderName = folderName
+			}
+			oldPathSet := vods_utility.VodPathSetFromEntity(existing)
+			if oldRoot, oldErr := oldPathSet.ArchiveRoot(); oldErr == nil {
+				newRoot, newErr := p.ArchiveRoot()
+				if newErr != nil {
+					return fmt.Errorf("error updating vod: %w: %v", utils.ErrInvalidPath, newErr)
+				}
+				if filepath.Clean(newRoot) != filepath.Clean(oldRoot) {
+					return fmt.Errorf("error updating vod: %w: archive directory cannot be changed through the VOD API", utils.ErrInvalidPath)
+				}
+			}
+			if err := vods_utility.LockVodChannelRow(ctx, tx, cUUID); err != nil {
+				return fmt.Errorf("error updating vod: %w", err)
+			}
+			if err := vods_utility.LockArchivePath(ctx, tx, p); err != nil {
+				return fmt.Errorf("error updating vod: %w", err)
+			}
+			if err := checkVodPathConflicts(ctx, txClient, vodID, p); err != nil {
+				return fmt.Errorf("error updating vod: %w", err)
 			}
 		}
-		if err := checkVodPathConflicts(c.Request().Context(), s.Store.Client, vodID, p); err != nil {
-			return nil, fmt.Errorf("error updating vod: %w", err)
+		update := txClient.Vod.UpdateOneID(vodID).
+			SetChannelID(cUUID).
+			SetExtID(vodDto.ExtID).
+			SetPlatform(vodDto.Platform).
+			SetType(vodDto.Type).
+			SetTitle(vodDto.Title).
+			SetDuration(vodDto.Duration).
+			SetViews(vodDto.Views).
+			SetResolution(vodDto.Resolution).
+			SetStatus(vodDto.Status).
+			SetThumbnailPath(vodDto.ThumbnailPath).
+			SetWebThumbnailPath(vodDto.WebThumbnailPath).
+			SetVideoPath(vodDto.VideoPath).
+			SetChatPath(vodDto.ChatPath).
+			SetChatVideoPath(vodDto.ChatVideoPath).
+			SetInfoPath(vodDto.InfoPath).
+			SetCaptionPath(vodDto.CaptionPath).
+			SetStreamedAt(vodDto.StreamedAt).
+			SetLocked(vodDto.Locked).
+			SetNillableNotes(vodDto.Notes).
+			SetClipVodOffset(vodDto.ClipVodOffset).
+			SetClipExtVodID(vodDto.ClipExtVodID)
+		if p.FolderName != "" {
+			update = update.SetFolderName(p.FolderName)
 		}
-	}
-	v, err := s.Store.Client.Vod.UpdateOneID(vodID).SetChannelID(cUUID).SetExtID(vodDto.ExtID).SetExtID(vodDto.ExtID).SetPlatform(vodDto.Platform).SetType(vodDto.Type).SetTitle(vodDto.Title).SetDuration(vodDto.Duration).SetViews(vodDto.Views).SetResolution(vodDto.Resolution).SetStatus(vodDto.Status).SetThumbnailPath(vodDto.ThumbnailPath).SetWebThumbnailPath(vodDto.WebThumbnailPath).SetVideoPath(vodDto.VideoPath).SetChatPath(vodDto.ChatPath).SetChatVideoPath(vodDto.ChatVideoPath).SetInfoPath(vodDto.InfoPath).SetCaptionPath(vodDto.CaptionPath).SetStreamedAt(vodDto.StreamedAt).SetLocked(vodDto.Locked).SetNillableNotes(vodDto.Notes).SetClipVodOffset(vodDto.ClipVodOffset).SetClipExtVodID(vodDto.ClipExtVodID).Save(c.Request().Context())
+		v, err := update.Save(ctx)
+		if err != nil {
+			log.Debug().Err(err).Msg("error updating vod")
+			if ent.IsNotFound(err) {
+				return fmt.Errorf("vod not found")
+			}
+			return fmt.Errorf("error updating vod: %v", err)
+		}
+		updated = v
+		return nil
+	})
 	if err != nil {
-		log.Debug().Err(err).Msg("error updating vod")
-
-		// if vod not found
-		if _, ok := err.(*ent.NotFoundError); ok {
-			return nil, fmt.Errorf("vod not found")
-		}
-		return nil, fmt.Errorf("error updating vod: %v", err)
+		return nil, err
 	}
-
-	return v, nil
+	return updated, nil
 }
 
 func vodDtoToPathSet(vodDto Vod) vods_utility.VodPathSet {
@@ -432,34 +520,42 @@ func (s *Service) GetVodPlaylists(c echo.Context, vodID uuid.UUID) ([]*ent.Playl
 	return v.Edges.Playlists, nil
 }
 
-func (s *Service) GetVodsPagination(c echo.Context, limit int, offset int, channelId uuid.UUID, types []utils.VodType, playlistId uuid.UUID, statuses []utils.ArchiveStatus, sortBy utils.VideoSort, sortOrder utils.SortOrder) (Pagination, error) {
+func (s *Service) GetVodsPagination(c echo.Context, limit int, offset int, channelId uuid.UUID, types []utils.VodType, playlistId uuid.UUID, statuses []utils.ArchiveStatus, query string, sortBy utils.VideoSort, sortOrder utils.SortOrder) (Pagination, error) {
 	var pagination Pagination
 
 	if channelId != uuid.Nil && playlistId != uuid.Nil {
 		return pagination, fmt.Errorf("either channelid or playlistid can be specified, not both")
 	}
 
-	// Query builder
-	vodQuery := s.Store.Client.Vod.Query()
-
-	// If channel id is not nil
-	if channelId != uuid.Nil {
-		vodQuery = vodQuery.Where(vod.HasChannelWith(channel.ID(channelId)))
+	applyFilters := func(q *ent.VodQuery) *ent.VodQuery {
+		if channelId != uuid.Nil {
+			q = q.Where(vod.HasChannelWith(channel.ID(channelId)))
+		}
+		if playlistId != uuid.Nil {
+			q = q.Where(vod.HasPlaylistsWith(playlist.ID(playlistId)))
+		}
+		if len(types) > 0 {
+			q = q.Where(vod.TypeIn(types...))
+		}
+		if len(statuses) > 0 {
+			q = q.Where(vod.StatusIn(statuses...))
+		}
+		if search := strings.TrimSpace(query); search != "" {
+			predicates := []predicate.Vod{
+				vod.TitleContainsFold(search),
+				vod.ExtIDContainsFold(search),
+				vod.HasChannelWith(channel.NameContainsFold(search)),
+				vod.HasChannelWith(channel.ExtIDContainsFold(search)),
+			}
+			if id, err := uuid.Parse(search); err == nil {
+				predicates = append(predicates, vod.IDEQ(id), vod.HasChannelWith(channel.IDEQ(id)))
+			}
+			q = q.Where(vod.Or(predicates...))
+		}
+		return q
 	}
 
-	// If playlist id is not nil
-	if playlistId != uuid.Nil {
-		vodQuery = vodQuery.Where(vod.HasPlaylistsWith(playlist.ID(playlistId)))
-	}
-
-	// If types is not nil
-	if len(types) > 0 {
-		vodQuery = vodQuery.Where(vod.TypeIn(types...))
-	}
-
-	if len(statuses) > 0 {
-		vodQuery = vodQuery.Where(vod.StatusIn(statuses...))
-	}
+	vodQuery := applyFilters(s.Store.Client.Vod.Query())
 
 	// Apply sorting
 	vodQuery, err := applyVodSorting(vodQuery, sortBy, sortOrder)
@@ -474,28 +570,7 @@ func (s *Service) GetVodsPagination(c echo.Context, limit int, offset int, chann
 		return pagination, fmt.Errorf("error getting vods: %v", err)
 	}
 
-	// Get total count
-	// Amount will differ depending on types supplied
-	totalCountQuery := s.Store.Client.Vod.Query()
-
-	// If channel id is not nil
-	if channelId != uuid.Nil {
-		totalCountQuery = totalCountQuery.Where(vod.HasChannelWith(channel.ID(channelId)))
-	}
-
-	// If playlist id is not nil
-	if playlistId != uuid.Nil {
-		totalCountQuery = totalCountQuery.Where(vod.HasPlaylistsWith(playlist.ID(playlistId)))
-	}
-
-	// If types is not nil
-	if len(types) > 0 {
-		totalCountQuery = totalCountQuery.Where(vod.TypeIn(types...))
-	}
-
-	if len(statuses) > 0 {
-		totalCountQuery = totalCountQuery.Where(vod.StatusIn(statuses...))
-	}
+	totalCountQuery := applyFilters(s.Store.Client.Vod.Query())
 	totalCount, err := totalCountQuery.Count(c.Request().Context())
 	if err != nil {
 		log.Debug().Err(err).Msg("error getting total vod count")
@@ -1206,6 +1281,16 @@ func applyVodSorting(query *ent.VodQuery, sortBy utils.VideoSort, sortOrder util
 			} else {
 				query = query.Order(ent.Desc(vod.FieldCreatedAt))
 			}
+		case utils.SortTitle:
+			query = query.Order(vod.ByTitle(orderTerm(sortOrder)))
+		case utils.SortType:
+			query = query.Order(vod.ByType(orderTerm(sortOrder)))
+		case utils.SortLocked:
+			query = query.Order(vod.ByLocked(orderTerm(sortOrder)))
+		case utils.SortStorageSize:
+			query = query.Order(vod.ByStorageSizeBytes(orderTerm(sortOrder)))
+		case utils.SortChannel:
+			query = query.Order(vod.ByChannelField(channel.FieldDisplayName, orderTerm(sortOrder)))
 		default:
 			return query, fmt.Errorf("invalid sortBy option, must be one of: %v", utils.VideoSort("").Values())
 		}
@@ -1215,4 +1300,11 @@ func applyVodSorting(query *ent.VodQuery, sortBy utils.VideoSort, sortOrder util
 	}
 
 	return query, nil
+}
+
+func orderTerm(order utils.SortOrder) entsql.OrderTermOption {
+	if order == utils.SortOrderAsc {
+		return entsql.OrderAsc()
+	}
+	return entsql.OrderDesc()
 }

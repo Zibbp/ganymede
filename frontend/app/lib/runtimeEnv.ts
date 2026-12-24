@@ -6,15 +6,40 @@ declare global {
   }
 }
 
+function serverEnv(unprefixed: string, publicName: string): string | undefined {
+  if (typeof process === "undefined" || !process.env) {
+    return undefined;
+  }
+  return process.env[unprefixed] ?? process.env[publicName];
+}
+
 const SERVER_ENV_MAP: Record<string, string | undefined> = {
-  NEXT_PUBLIC_API_URL: process.env.API_URL,
-  NEXT_PUBLIC_CDN_URL: process.env.CDN_URL,
-  NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON: process.env.SHOW_SSO_LOGIN_BUTTON,
-  NEXT_PUBLIC_FORCE_SSO_AUTH: process.env.FORCE_SSO_AUTH,
-  NEXT_PUBLIC_REQUIRE_LOGIN: process.env.REQUIRE_LOGIN,
-  NEXT_PUBLIC_SHOW_LOCALE_BUTTON: process.env.SHOW_LOCALE_BUTTON,
-  NEXT_PUBLIC_DEFAULT_LOCALE: process.env.DEFAULT_LOCALE,
-  NEXT_PUBLIC_FORCE_LOGIN: process.env.FORCE_LOGIN,
+  NEXT_PUBLIC_API_URL: serverEnv("API_URL", "NEXT_PUBLIC_API_URL"),
+  NEXT_PUBLIC_CDN_URL: serverEnv("CDN_URL", "NEXT_PUBLIC_CDN_URL"),
+  NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON: serverEnv(
+    "SHOW_SSO_LOGIN_BUTTON",
+    "NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON"
+  ),
+  NEXT_PUBLIC_FORCE_SSO_AUTH: serverEnv(
+    "FORCE_SSO_AUTH",
+    "NEXT_PUBLIC_FORCE_SSO_AUTH"
+  ),
+  NEXT_PUBLIC_REQUIRE_LOGIN: serverEnv(
+    "REQUIRE_LOGIN",
+    "NEXT_PUBLIC_REQUIRE_LOGIN"
+  ),
+  NEXT_PUBLIC_SHOW_LOCALE_BUTTON: serverEnv(
+    "SHOW_LOCALE_BUTTON",
+    "NEXT_PUBLIC_SHOW_LOCALE_BUTTON"
+  ),
+  NEXT_PUBLIC_DEFAULT_LOCALE: serverEnv(
+    "DEFAULT_LOCALE",
+    "NEXT_PUBLIC_DEFAULT_LOCALE"
+  ),
+  NEXT_PUBLIC_FORCE_LOGIN: serverEnv(
+    "FORCE_LOGIN",
+    "NEXT_PUBLIC_FORCE_LOGIN"
+  ),
 };
 
 export function env(name: string): string | undefined {
@@ -34,22 +59,7 @@ export function env(name: string): string | undefined {
 }
 
 export function buildRuntimeEnv(): Record<string, string | undefined> {
-  return {
-    NEXT_PUBLIC_API_URL: process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL,
-    NEXT_PUBLIC_CDN_URL: process.env.CDN_URL ?? process.env.NEXT_PUBLIC_CDN_URL,
-    NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON:
-      process.env.SHOW_SSO_LOGIN_BUTTON ?? process.env.NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON,
-    NEXT_PUBLIC_FORCE_SSO_AUTH:
-      process.env.FORCE_SSO_AUTH ?? process.env.NEXT_PUBLIC_FORCE_SSO_AUTH,
-    NEXT_PUBLIC_REQUIRE_LOGIN:
-      process.env.REQUIRE_LOGIN ?? process.env.NEXT_PUBLIC_REQUIRE_LOGIN,
-    NEXT_PUBLIC_SHOW_LOCALE_BUTTON:
-      process.env.SHOW_LOCALE_BUTTON ?? process.env.NEXT_PUBLIC_SHOW_LOCALE_BUTTON,
-    NEXT_PUBLIC_DEFAULT_LOCALE:
-      process.env.DEFAULT_LOCALE ?? process.env.NEXT_PUBLIC_DEFAULT_LOCALE,
-    NEXT_PUBLIC_FORCE_LOGIN:
-      process.env.FORCE_LOGIN ?? process.env.NEXT_PUBLIC_FORCE_LOGIN,
-  };
+  return { ...SERVER_ENV_MAP };
 }
 
 export function serializeRuntimeEnv(): string {

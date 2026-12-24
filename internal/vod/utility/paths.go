@@ -1,10 +1,14 @@
 package vods_utility
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/utils"
@@ -33,6 +37,101 @@ type VodPathSet struct {
 	TmpLiveChatConvertPath  string
 	TmpChatRenderPath       string
 	TmpVideoHLSPath         string
+}
+
+// Canonicalize normalizes every nonempty path while preserving empty optional
+// fields. Persisted paths and conflict checks must use the same form.
+func (p VodPathSet) Canonicalize() VodPathSet {
+	clean := func(value string) string {
+		if value == "" {
+			return ""
+		}
+		return filepath.Clean(value)
+	}
+	if p.FolderName != "" {
+		p.FolderName = filepath.Clean(p.FolderName)
+	}
+	p.ThumbnailPath = clean(p.ThumbnailPath)
+	p.WebThumbnailPath = clean(p.WebThumbnailPath)
+	p.VideoPath = clean(p.VideoPath)
+	p.VideoHLSPath = clean(p.VideoHLSPath)
+	p.ChatPath = clean(p.ChatPath)
+	p.LiveChatPath = clean(p.LiveChatPath)
+	p.LiveChatConvertPath = clean(p.LiveChatConvertPath)
+	p.ChatVideoPath = clean(p.ChatVideoPath)
+	p.InfoPath = clean(p.InfoPath)
+	p.CaptionPath = clean(p.CaptionPath)
+	p.TmpVideoDownloadPath = clean(p.TmpVideoDownloadPath)
+	p.TmpVideoConvertPath = clean(p.TmpVideoConvertPath)
+	p.TmpChatDownloadPath = clean(p.TmpChatDownloadPath)
+	p.TmpLiveChatDownloadPath = clean(p.TmpLiveChatDownloadPath)
+	p.TmpLiveChatConvertPath = clean(p.TmpLiveChatConvertPath)
+	p.TmpChatRenderPath = clean(p.TmpChatRenderPath)
+	p.TmpVideoHLSPath = clean(p.TmpVideoHLSPath)
+	return p
+}
+
+// LockArchivePath serializes concurrent create/update operations that claim
+// overlapping archive directories using transaction-scoped advisory locks.
+// Locks are taken for every path prefix below VIDEOS_DIR in shallow-to-deep
+// order so overlapping roots contend on their shared prefixes.
+func LockArchivePath(ctx context.Context, tx *sql.Tx, p VodPathSet) error {
+	if !p.HasAnyPaths() {
+		return nil
+	}
+	root, err := p.ArchiveRoot()
+	if err != nil {
+		return err
+	}
+	root = filepath.Clean(root)
+	lockPaths := []string{root}
+	env := config.GetEnvConfig()
+	if strings.TrimSpace(env.VideosDir) != "" {
+		absRoot, absErr := filepath.Abs(root)
+		absVideos, videosErr := filepath.Abs(filepath.Clean(env.VideosDir))
+		if absErr == nil && videosErr == nil {
+			if rel, relErr := filepath.Rel(absVideos, absRoot); relErr == nil &&
+				rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+				var prefixes []string
+				current := absVideos
+				for _, component := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+					if component == "" || component == "." {
+						continue
+					}
+					current = filepath.Join(current, component)
+					prefixes = append(prefixes, current)
+				}
+				if len(prefixes) > 0 {
+					lockPaths = prefixes
+				}
+			}
+		}
+	}
+	for _, lockPath := range lockPaths {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(lockPath))
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", int64(h.Sum64())); err != nil {
+			return fmt.Errorf("lock archive path: %w", err)
+		}
+	}
+	return nil
+}
+
+// LockVodChannelRow serializes VOD writes with archive jobs that lock the
+// channel row before creating a VOD. Callers must acquire this before any
+// archive-path advisory lock to keep lock ordering consistent.
+func LockVodChannelRow(ctx context.Context, tx *sql.Tx, channelID uuid.UUID) error {
+	if channelID == uuid.Nil {
+		return nil
+	}
+	var locked uuid.UUID
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM channels WHERE id = $1 FOR UPDATE", channelID).Scan(&locked); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("channel does not exist")
+		}
+		return fmt.Errorf("lock channel for vod write: %w", err)
+	}
+	return nil
 }
 
 // VodPathSetFromEntity builds a path set from a persisted VOD.

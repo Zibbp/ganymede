@@ -10,6 +10,7 @@ import type { Metadata } from "next";
 import Providers from './providers';
 import { serializeRuntimeEnv } from '@/app/lib/runtimeEnv';
 import { getLocale } from 'next-intl/server';
+import { connection } from 'next/server';
 import { NextIntlClientProvider } from 'next-intl';
 import ForceLogin from './components/authentication/ForceLogin';
 
@@ -24,6 +25,9 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
 
+  // Runtime environment values must be serialized per request, not baked in
+  // during a static build.
+  await connection()
   const locale = await getLocale()
 
   return (

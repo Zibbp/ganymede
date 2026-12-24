@@ -14,6 +14,37 @@ var ErrInvalidPath = errors.New("invalid path")
 
 var pathSchemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
+// ArchiveFolderNameFromRoot derives the trusted archive folder name from an
+// archive root stored below videosDir. Archive roots are structured as
+// {VIDEOS_DIR}/{channelFolder}/{archiveFolder...}; the returned name is the
+// archive folder path without the channel directory.
+func ArchiveFolderNameFromRoot(archiveRoot, videosDir string) (string, error) {
+	if strings.TrimSpace(archiveRoot) == "" || strings.TrimSpace(videosDir) == "" {
+		return "", fmt.Errorf("%w: archive root and videos directory are required", ErrInvalidPath)
+	}
+	absRoot, err := filepath.Abs(filepath.Clean(archiveRoot))
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot resolve archive directory %q: %v", ErrInvalidPath, archiveRoot, err)
+	}
+	absVideos, err := filepath.Abs(filepath.Clean(videosDir))
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot resolve videos directory %q: %v", ErrInvalidPath, videosDir, err)
+	}
+	rel, err := filepath.Rel(absVideos, absRoot)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w: archive directory %q must be inside the videos directory", ErrInvalidPath, archiveRoot)
+	}
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	if len(parts) < 2 {
+		return "", fmt.Errorf("%w: archive directory %q must be inside a channel and archive folder", ErrInvalidPath, archiveRoot)
+	}
+	folderName := filepath.Join(parts[1:]...)
+	if folderName == "" || folderName == "." || folderName == ".." || strings.HasPrefix(folderName, ".."+string(filepath.Separator)) || filepath.IsAbs(folderName) {
+		return "", fmt.Errorf("%w: invalid archive folder name", ErrInvalidPath)
+	}
+	return folderName, nil
+}
+
 // ValidatePathWithinRoots verifies that path is a local filesystem path
 // strictly contained within one of allowedRoots. URLs and other protocol-style
 // inputs are rejected, as are paths that escape a root lexically or through a

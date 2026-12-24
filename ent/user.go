@@ -25,6 +25,8 @@ type User struct {
 	Username string `json:"username,omitempty"`
 	// Password holds the value of the "password" field.
 	Password string `json:"-"`
+	// SessionGeneration holds the value of the "session_generation" field.
+	SessionGeneration int64 `json:"-"`
 	// Oauth holds the value of the "oauth" field.
 	Oauth bool `json:"oauth,omitempty"`
 	// Role holds the value of the "role" field.
@@ -45,6 +47,8 @@ func (*User) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case user.FieldOauth:
 			values[i] = new(sql.NullBool)
+		case user.FieldSessionGeneration:
+			values[i] = new(sql.NullInt64)
 		case user.FieldSub, user.FieldUsername, user.FieldPassword, user.FieldRole, user.FieldWebhook:
 			values[i] = new(sql.NullString)
 		case user.FieldUpdatedAt, user.FieldCreatedAt:
@@ -89,6 +93,12 @@ func (_m *User) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field password", values[i])
 			} else if value.Valid {
 				_m.Password = value.String
+			}
+		case user.FieldSessionGeneration:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field session_generation", values[i])
+			} else if value.Valid {
+				_m.SessionGeneration = value.Int64
 			}
 		case user.FieldOauth:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -163,6 +173,9 @@ func (_m *User) String() string {
 	builder.WriteString(_m.Username)
 	builder.WriteString(", ")
 	builder.WriteString("password=<sensitive>")
+	builder.WriteString(", ")
+	builder.WriteString("session_generation=")
+	builder.WriteString(fmt.Sprintf("%v", _m.SessionGeneration))
 	builder.WriteString(", ")
 	builder.WriteString("oauth=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Oauth))

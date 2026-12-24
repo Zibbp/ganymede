@@ -2,7 +2,6 @@ import axios from "axios";
 import { env } from "@/app/lib/runtimeEnv";
 import { useRouter } from "next/navigation";
 import useAuthStore from "../store/useAuthStore";
-import { getQueryClient } from "@/app/get-query-client";
 import { showNotification } from "@mantine/notifications";
 
 export interface ApiResponse<T> {
@@ -40,23 +39,28 @@ export const useAxiosPrivate = () => {
     async (err) => {
       const prevRequest = err?.config;
       const status = err?.response?.status;
+      const authState = useAuthStore.getState();
+      const hadIdentity = !!authState.user?.id || authState.isLoggedIn;
       if (status === 401 && !prevRequest?.sent) {
         console.debug("401 detected in private request");
         // clear auth state and any cached privileged server data
         logout();
-        getQueryClient().clear();
 
-        router.push("/login");
+        if (hadIdentity) {
+          router.push("/login");
+        }
         if (prevRequest) prevRequest.sent = true;
       }
-      showNotification({
-        color: "red",
-        title: "Request error",
-        message:
-          err?.response?.data?.message ||
-          err?.message ||
-          "Request failed",
-      });
+      if (!(status === 401 && !hadIdentity)) {
+        showNotification({
+          color: "red",
+          title: "Request error",
+          message:
+            err?.response?.data?.message ||
+            err?.message ||
+            "Request failed",
+        });
+      }
       return Promise.reject(err);
     }
   );

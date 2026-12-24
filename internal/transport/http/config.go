@@ -53,20 +53,46 @@ func (h *Handler) UpdateConfig(c echo.Context) error {
 		if conf.Parameters.TwitchToken == config.SecretMask {
 			conf.Parameters.TwitchToken = current.Parameters.TwitchToken
 		}
+		usedOldProxies := make([]bool, len(current.Livestream.Proxies))
 		for i := range conf.Livestream.Proxies {
 			if conf.Livestream.Proxies[i].Header != config.SecretMask {
 				continue
 			}
-			matched := false
+			newProxy := conf.Livestream.Proxies[i]
+			var candidates []int
+			oldMatchCount := 0
+			newMatchCount := 0
 			for _, oldProxy := range current.Livestream.Proxies {
-				if oldProxy.URL == conf.Livestream.Proxies[i].URL &&
-					oldProxy.ProxyType == conf.Livestream.Proxies[i].ProxyType {
-					conf.Livestream.Proxies[i].Header = oldProxy.Header
-					matched = true
-					break
+				if oldProxy.URL == newProxy.URL && oldProxy.ProxyType == newProxy.ProxyType {
+					oldMatchCount++
 				}
 			}
-			if !matched {
+			for _, candidate := range conf.Livestream.Proxies {
+				if candidate.URL == newProxy.URL && candidate.ProxyType == newProxy.ProxyType {
+					newMatchCount++
+				}
+			}
+			for j, oldProxy := range current.Livestream.Proxies {
+				if !usedOldProxies[j] && oldProxy.URL == newProxy.URL &&
+					oldProxy.ProxyType == newProxy.ProxyType && oldProxy.Header != "" {
+					candidates = append(candidates, j)
+				}
+			}
+			switch {
+			case len(candidates) == 1:
+				conf.Livestream.Proxies[i].Header = current.Livestream.Proxies[candidates[0]].Header
+				usedOldProxies[candidates[0]] = true
+			case len(candidates) > 1 && oldMatchCount == newMatchCount && i < len(current.Livestream.Proxies):
+				// Entries with the same URL/type are indistinguishable except by
+				// position; preserve headers when the list shape is unchanged.
+				oldProxy := current.Livestream.Proxies[i]
+				if usedOldProxies[i] || oldProxy.URL != newProxy.URL ||
+					oldProxy.ProxyType != newProxy.ProxyType || oldProxy.Header == "" {
+					return ErrorResponse(c, http.StatusBadRequest, "proxy headers are ambiguous; re-enter the proxy header values")
+				}
+				conf.Livestream.Proxies[i].Header = oldProxy.Header
+				usedOldProxies[i] = true
+			default:
 				return ErrorResponse(c, http.StatusBadRequest, "proxy header must be re-entered when changing a proxy URL or type")
 			}
 		}
