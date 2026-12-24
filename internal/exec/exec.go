@@ -712,7 +712,7 @@ func ConvertVideoToHLS(ctx context.Context, video ent.Vod) (err error) {
 	playlistPath := filepath.Join(video.TmpVideoHlsPath, captureID+"-video.m3u8")
 	segmentPattern := filepath.Join(video.TmpVideoHlsPath, captureID+"_segment%06d.m4s")
 	initFilename := fmt.Sprintf("%s_init.mp4", captureID)
-	ffmpegArgs := []string{"-y", "-hide_banner", "-i", video.TmpVideoConvertPath, "-c", "copy", "-start_number", "0", "-hls_time", "10", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "append_list+independent_segments", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", initFilename, "-hls_segment_filename", segmentPattern, "-f", "hls", playlistPath}
+	ffmpegArgs := []string{"-y", "-hide_banner", "-protocol_whitelist", "file,pipe", "-i", video.TmpVideoConvertPath, "-c", "copy", "-start_number", "0", "-hls_time", "10", "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "append_list+independent_segments", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", initFilename, "-hls_segment_filename", segmentPattern, "-f", "hls", playlistPath}
 
 	log.Debug().Str("video_id", video.ID.String()).Str("cmd", strings.Join(ffmpegArgs, " ")).Msgf("running ffmpeg")
 
@@ -751,7 +751,7 @@ func ConvertVideoToHLS(ctx context.Context, video ent.Vod) (err error) {
 }
 
 func buildHlsToMp4FFmpegArgs(video ent.Vod, playlistPath, exportPath, configFfmpegArgs string, normalizeTimestamps bool, starts []mediaStreamStart) []string {
-	args := []string{"-y", "-hide_banner", "-i", playlistPath, "-map", "0", "-dn", "-ignore_unknown", "-c", "copy", "-f", "mp4", "-avoid_negative_ts", "make_non_negative", "-movflags", "+faststart", "-metadata", "title=" + video.Title}
+	args := []string{"-y", "-hide_banner", "-protocol_whitelist", "file,pipe", "-i", playlistPath, "-map", "0", "-dn", "-ignore_unknown", "-c", "copy", "-f", "mp4", "-avoid_negative_ts", "make_non_negative", "-movflags", "+faststart", "-metadata", "title=" + video.Title}
 	args = append(args, strings.Fields(configFfmpegArgs)...)
 	args = appendMediaTimestampArgs(args, starts, normalizeTimestamps)
 	return append(args, exportPath)
@@ -891,6 +891,7 @@ type segmentPacketProbe struct {
 func probeSegmentPacketDuration(ctx context.Context, miniPlaylistPath string) (float64, error) {
 	cmd := osExec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
+		"-protocol_whitelist", "file,pipe",
 		"-show_entries", "packet=pts_time,stream_index",
 		"-of", "json",
 		miniPlaylistPath,
@@ -1094,7 +1095,7 @@ func normalizedPostProcessVideoFFmpegArgs(video ent.Vod, configFfmpegArgs string
 
 func buildPostProcessVideoFFmpegArgs(video ent.Vod, configFfmpegArgs string, normalizeTimestamps bool, starts []mediaStreamStart) []string {
 	arr := strings.Fields(configFfmpegArgs)
-	ffmpegArgs := []string{"-y", "-hide_banner", "-fflags", "+genpts", "-i", video.TmpVideoDownloadPath, "-map", "0", "-dn", "-ignore_unknown", "-c", "copy", "-f", "mp4", "-avoid_negative_ts", "make_non_negative"}
+	ffmpegArgs := []string{"-y", "-hide_banner", "-protocol_whitelist", "file,pipe", "-fflags", "+genpts", "-i", video.TmpVideoDownloadPath, "-map", "0", "-dn", "-ignore_unknown", "-c", "copy", "-f", "mp4", "-avoid_negative_ts", "make_non_negative"}
 	ffmpegArgs = append(ffmpegArgs, "-bsf:a", "aac_adtstoasc")
 	ffmpegArgs = append(ffmpegArgs, "-movflags", "+faststart")
 
@@ -1355,7 +1356,7 @@ func GenerateStaticThumbnail(ctx context.Context, videoPath string, position int
 	log.Info().Str("videoPath", videoPath).Str("position", strconv.Itoa(position)).Str("thumbnailPath", thumbnailPath).Str("resolution", resolution).Msg("generating static thumbnail")
 	// placing -ss 1 before the input is faster
 	// https://stackoverflow.com/questions/27568254/how-to-extract-1-screenshot-for-a-video-with-ffmpeg-at-a-given-time
-	ffmpegArgs := []string{"-y", "-hide_banner", "-ss", strconv.Itoa(position), "-i", videoPath, "-vframes", "1", "-update", "1"}
+	ffmpegArgs := []string{"-y", "-hide_banner", "-protocol_whitelist", "file,pipe", "-ss", strconv.Itoa(position), "-i", videoPath, "-vframes", "1", "-update", "1"}
 	if resolution != "" {
 		ffmpegArgs = append(ffmpegArgs, "-s", resolution)
 	}

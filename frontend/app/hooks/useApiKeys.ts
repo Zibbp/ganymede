@@ -140,6 +140,7 @@ const useCreateApiKey = () => {
   const queryClient = useQueryClient();
   return useMutation<CreateApiKeyResponse, Error, CreateApiKeyVariables>({
     mutationFn: ({ axiosPrivate, input }) => createApiKey(axiosPrivate, input),
+    gcTime: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["apiKeys"] });
     },

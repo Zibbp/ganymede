@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/internal/vod"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 type VodService interface {
@@ -36,7 +38,7 @@ type VodService interface {
 	UpdateVod(c echo.Context, vID uuid.UUID, vod vod.Vod, cID uuid.UUID) (*ent.Vod, error)
 	SearchVods(ctx context.Context, limit int, offset int, types []utils.VodType, predicates []predicate.Vod, sortBy utils.VideoSort, order utils.SortOrder) (vod.Pagination, error)
 	GetVodPlaylists(c echo.Context, vID uuid.UUID) ([]*ent.Playlist, error)
-	GetVodsPagination(c echo.Context, limit int, offset int, channelId uuid.UUID, types []utils.VodType, playlistId uuid.UUID, statuses []utils.ArchiveStatus, sortBy utils.VideoSort, sortOrder utils.SortOrder) (vod.Pagination, error)
+	GetVodsPagination(c echo.Context, limit int, offset int, channelId uuid.UUID, types []utils.VodType, playlistId uuid.UUID, statuses []utils.ArchiveStatus, query string, sortBy utils.VideoSort, sortOrder utils.SortOrder) (vod.Pagination, error)
 	GetVodChatComments(c echo.Context, vodID uuid.UUID, start float64, end float64) (*[]chat.Comment, error)
 	GetVodChatCommentsFromChatter(c echo.Context, vodID uuid.UUID, chatterID string) (*[]chat.Comment, error)
 	GetUserIdFromChat(c echo.Context, vodID uuid.UUID) (*int64, error)
@@ -58,8 +60,8 @@ type CreateVodRequest struct {
 	Platform         utils.VideoPlatform `json:"platform" validate:"required,oneof=twitch youtube kick"`
 	Type             utils.VodType       `json:"type" validate:"required,oneof=archive live highlight upload clip"`
 	Title            string              `json:"title" validate:"required,min=1"`
-	Duration         int                 `json:"duration" validate:"required"`
-	Views            int                 `json:"views" validate:"required"`
+	Duration         int                 `json:"duration" validate:"required,gte=1,lte=7776000"`
+	Views            int                 `json:"views" validate:"required,gte=0"`
 	Resolution       string              `json:"resolution"`
 	Status           utils.ArchiveStatus `json:"status" validate:"required,oneof=queued running finalizing completed failed"`
 	ThumbnailPath    string              `json:"thumbnail_path"`
@@ -79,7 +81,7 @@ type SearchQueryParams struct {
 	Limit  int             `query:"limit" default:"10" validate:"number"`
 	Offset int             `query:"offset" default:"0" validate:"number"`
 	Fields []string        `validate:"dive,oneof=title notes id ext_id chapter channel_name channel_id channel_ext_id"`
-	SortBy utils.VideoSort `query:"sort_by" default:"date" validate:"oneof=date views local_views created"`
+	SortBy utils.VideoSort `query:"sort_by" default:"date" validate:"oneof=date views local_views created title type locked storage_size_bytes channel"`
 	Order  utils.SortOrder `query:"order" default:"desc" validate:"oneof=asc desc"`
 }
 
@@ -152,6 +154,9 @@ func (h *Handler) CreateVod(c echo.Context) error {
 
 	v, err := h.Service.VodService.CreateVod(cvrDto, cUUID)
 	if err != nil {
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 	return SuccessResponse(c, v, "video created")
@@ -324,6 +329,12 @@ func (h *Handler) DeleteVod(c echo.Context) error {
 	}
 	err = h.Service.VodService.DeleteVod(c.Request().Context(), vID, deleteFiles)
 	if err != nil {
+		if errors.Is(err, vods_utility.ErrVodLocked) {
+			return ErrorResponse(c, http.StatusConflict, err.Error())
+		}
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		if err.Error() == "vod not found" {
 			return ErrorResponse(c, http.StatusNotFound, err.Error())
 		}
@@ -391,6 +402,9 @@ func (h *Handler) UpdateVod(c echo.Context) error {
 
 	v, err := h.Service.VodService.UpdateVod(c, vID, cvrDto, cUUID)
 	if err != nil {
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		if err.Error() == "vod not found" {
 			return ErrorResponse(c, http.StatusNotFound, err.Error())
 		}
@@ -422,11 +436,17 @@ func (h *Handler) SearchVods(c echo.Context) error {
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid limit: %w", err).Error())
 	}
+	if limit < 1 || limit > 200 {
+		return ErrorResponse(c, http.StatusBadRequest, "limit must be between 1 and 200")
+	}
 
 	qp.Limit = limit
 	offset, err := strconv.Atoi(c.QueryParam("offset"))
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid offset: %w", err).Error())
+	}
+	if offset < 0 {
+		return ErrorResponse(c, http.StatusBadRequest, "offset cannot be negative")
 	}
 
 	qp.Offset = offset
@@ -535,29 +555,38 @@ func (h *Handler) GetVodPlaylists(c echo.Context) error {
 
 // GetVodsPagination godoc
 //
-//		@Summary		Get vods pagination
-//		@Description	Get vods pagination
-//		@Tags			vods
-//		@Accept			json
-//		@Produce		json
-//		@Param			limit		query		integer	false	"Limit"		default(10)
-//		@Param			offset		query		integer	false	"Offset"	default(0)
-//		@Param			channel_id	query		string	false	"Channel ID"
-//	 @Param			types		query		string	false	"Types"
-//		@Param			playlist_id	query		string	false	"Playlist ID"
-//		@Param			status	query		string	false	"Comma-separated archive statuses: queued,running,finalizing,completed,failed"
-//		@Success		200			{object}	vod.Pagination
-//		@Failure		400			{object}	utils.ErrorResponse
-//		@Failure		500			{object}	utils.ErrorResponse
-//		@Router			/vod/paginate [get]
+//	@Summary		Get vods pagination
+//	@Description	Get vods pagination
+//	@Tags			vods
+//	@Accept			json
+//	@Produce		json
+//	@Param			limit		query		integer	false	"Limit"		default(10)
+//	@Param			offset		query		integer	false	"Offset"	default(0)
+//	@Param			channel_id	query		string	false	"Channel ID"
+//	@Param			types		query		string	false	"Types"
+//	@Param			playlist_id	query		string	false	"Playlist ID"
+//	@Param			status		query		string	false	"Comma-separated archive statuses: queued,running,finalizing,completed,failed"
+//	@Param			q			query		string	false	"Search query (title, external ID, channel name/ID, or exact VOD/channel UUID)"
+//	@Param			sort_by		query		string	false	"Sort field: date, views, local_views, created, title, type, locked, storage_size_bytes, channel"
+//	@Param			order		query		string	false	"Sort order: asc or desc"
+//	@Success		200			{object}	vod.Pagination
+//	@Failure		400			{object}	utils.ErrorResponse
+//	@Failure		500			{object}	utils.ErrorResponse
+//	@Router			/vod/paginate [get]
 func (h *Handler) GetVodsPagination(c echo.Context) error {
 	limit, err := strconv.Atoi(c.QueryParam("limit"))
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid limit: %w", err).Error())
 	}
+	if limit < 1 || limit > 200 {
+		return ErrorResponse(c, http.StatusBadRequest, "limit must be between 1 and 200")
+	}
 	offset, err := strconv.Atoi(c.QueryParam("offset"))
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid offset: %w", err).Error())
+	}
+	if offset < 0 {
+		return ErrorResponse(c, http.StatusBadRequest, "offset cannot be negative")
 	}
 
 	cID := c.QueryParam("channel_id")
@@ -590,7 +619,14 @@ func (h *Handler) GetVodsPagination(c echo.Context) error {
 	var sortBy utils.VideoSort
 	if vSortBy != "" {
 		sortBy = utils.VideoSort(vSortBy)
-		if sortBy != utils.SortDate && sortBy != utils.SortViews && sortBy != utils.SortLocalViews && sortBy != utils.SortCreated {
+		valid := false
+		for _, allowed := range utils.VideoSort("").Values() {
+			if string(sortBy) == allowed {
+				valid = true
+				break
+			}
+		}
+		if !valid {
 			return ErrorResponse(c, http.StatusBadRequest, "invalid sort_by option, must be one of: "+strings.Join(utils.VideoSort("").Values(), ", "))
 		}
 	} else {
@@ -613,7 +649,7 @@ func (h *Handler) GetVodsPagination(c echo.Context) error {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 
-	v, err := h.Service.VodService.GetVodsPagination(c, limit, offset, cUUID, types, playlistUUID, statuses, sortBy, sortOrder)
+	v, err := h.Service.VodService.GetVodsPagination(c, limit, offset, cUUID, types, playlistUUID, statuses, c.QueryParam("q"), sortBy, sortOrder)
 	if err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
@@ -703,8 +739,8 @@ func (h *Handler) GetVodChatCommentsFromChatter(c echo.Context) error {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 	chatterID := c.Param("chatter_id")
-	if chatterID == "" {
-		return ErrorResponse(c, http.StatusBadRequest, "chatter_id is required")
+	if chatterID == "" || len(chatterID) > 128 {
+		return ErrorResponse(c, http.StatusBadRequest, "chatter_id is required and must be 128 characters or fewer")
 	}
 
 	v, err := h.Service.VodService.GetVodChatCommentsFromChatter(c, vID, chatterID)
@@ -1006,6 +1042,10 @@ func (h *Handler) GetFFprobe(c echo.Context) error {
 	video, err := h.Service.VodService.GetVod(c.Request().Context(), vID, false, false, false, false)
 	if err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
+	}
+
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 
 	data, err := exec.GetFfprobeData(c.Request().Context(), video.VideoPath)

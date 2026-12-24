@@ -194,6 +194,9 @@ func (h *Handler) GetLastPlaybacks(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid limit")
 	}
+	if limit < 1 || limit > 200 {
+		return echo.NewHTTPError(http.StatusBadRequest, "limit must be between 1 and 200")
+	}
 
 	playbackEntries, err := h.Service.PlaybackService.GetLastPlaybacks(c.Request().Context(), user.ID, limit)
 	if err != nil {
@@ -220,9 +223,14 @@ func (h *Handler) StartPlayback(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid video id")
 	}
+	key := clientRateLimitKey(c) + ":" + videoId.String()
+	if !playbackViewTracker.allow(key) {
+		return SuccessResponse(c, "", "ok")
+	}
 
 	err = h.Service.PlaybackService.StartPlayback(c, videoId)
 	if err != nil {
+		playbackViewTracker.release(key)
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 

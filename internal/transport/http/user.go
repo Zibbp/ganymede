@@ -100,6 +100,17 @@ func (h *Handler) UpdateUser(c echo.Context) error {
 		Username: usr.Username,
 		Role:     utils.Role(usr.Role),
 	}
+	existing, err := h.Service.UserService.AdminGetUser(c, uID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return ErrorResponse(c, http.StatusNotFound, "user not found")
+		}
+		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
+	}
+	roleChange := existing.Role != uDto.Role
+	if (roleChange || existing.Role == utils.AdminRole) && !canManageUserRoles(c) {
+		return ErrorResponse(c, http.StatusForbidden, "user:admin scope is required to change roles or modify administrator accounts")
+	}
 	u, err := h.Service.UserService.AdminUpdateUser(c, uDto)
 	if err != nil {
 		if errors.Is(err, user.ErrSystemUserProtected) {
@@ -108,6 +119,19 @@ func (h *Handler) UpdateUser(c echo.Context) error {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 	return SuccessResponse(c, u, "user updated")
+}
+
+func canManageUserRoles(c echo.Context) bool {
+	switch authMethod, _ := c.Get("auth_method").(string); authMethod {
+	case authMethodAPIKey:
+		scopes, _ := c.Get("api_key.scopes").(utils.ApiKeyScopes)
+		return scopes.Includes(utils.ApiKeyScopeUserAdmin)
+	case authMethodLocal:
+		u := userFromContext(c)
+		return u != nil && roleSatisfies(u.Role, utils.AdminRole)
+	default:
+		return false
+	}
 }
 
 // DeleteUser godoc

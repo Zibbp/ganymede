@@ -69,12 +69,13 @@ func (s *Service) createArchiveRecordsAndEnqueue(ctx context.Context, vodDTO vod
 	}
 	var queueID uuid.UUID
 	err := s.Store.WithTx(ctx, func(txClient *ent.Client, tx *sql.Tx) error {
+		// Serialize archive creation for this channel across API and worker
+		// processes, then perform duplicate checks inside the transaction.
+		var lockedChannelID uuid.UUID
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM channels WHERE id = $1 FOR UPDATE", channelID).Scan(&lockedChannelID); err != nil {
+			return fmt.Errorf("lock archive channel: %w", err)
+		}
 		if queueDTO.LiveArchive {
-			// Serialize the check and insert across API and worker processes.
-			var lockedChannelID uuid.UUID
-			if err := tx.QueryRowContext(ctx, "SELECT id FROM channels WHERE id = $1 FOR UPDATE", channelID).Scan(&lockedChannelID); err != nil {
-				return fmt.Errorf("lock live archive channel: %w", err)
-			}
 			exists, err := txClient.Vod.Query().Where(
 				entVod.HasChannelWith(entChannel.ID(channelID)),
 				entVod.PlatformEQ(vodDTO.Platform),
@@ -88,8 +89,19 @@ func (s *Service) createArchiveRecordsAndEnqueue(ctx context.Context, vodDTO vod
 			if exists {
 				return ErrActiveLiveArchive
 			}
+		} else if vodDTO.ExtID != "" {
+			exists, err := txClient.Vod.Query().Where(
+				entVod.PlatformEQ(vodDTO.Platform),
+				entVod.ExtID(vodDTO.ExtID),
+			).Exist(ctx)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return fmt.Errorf("vod already exists")
+			}
 		}
-		v, err := s.VodService.CreateVodWithClient(ctx, txClient, vodDTO, channelID)
+		v, err := s.VodService.CreateVodWithClient(ctx, txClient, tx, vodDTO, channelID)
 		if err != nil {
 			return err
 		}
@@ -207,7 +219,7 @@ func (s *Service) ArchiveChannel(ctx context.Context, channelName string) (*ent.
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = platformChannel.Login
+		channelFolderName = utils.SanitizeFileName(platformChannel.Login)
 	}
 
 	// Create channel folder
@@ -376,7 +388,7 @@ func (s *Service) ArchiveVideo(ctx context.Context, input ArchiveVideoInput) (*A
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = channel.Name
+		channelFolderName = utils.SanitizeFileName(channel.Name)
 	}
 
 	storageTemplateInput := StorageTemplateInput{
@@ -541,7 +553,7 @@ func (s *Service) ArchiveClip(ctx context.Context, input ArchiveClipInput) (*Arc
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = channel.Name
+		channelFolderName = utils.SanitizeFileName(channel.Name)
 	}
 
 	storageTemplateInput := StorageTemplateInput{
@@ -688,7 +700,7 @@ func (s *Service) ArchiveLivestream(ctx context.Context, input ArchiveVideoInput
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = channel.Name
+		channelFolderName = utils.SanitizeFileName(channel.Name)
 	}
 
 	storageTemplateInput := StorageTemplateInput{

@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -267,6 +270,60 @@ func TestGetFfprobeData_BadJSON(t *testing.T) {
 	_, err := GetFfprobeData(ctx, "dummy.mp4")
 	if err == nil || !strings.Contains(err.Error(), "failed to unmarshal ffprobe output") {
 		t.Errorf("expected JSON unmarshal error, got: %v", err)
+	}
+}
+
+func TestGetFfprobeDataRejectsNetworkURL(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer server.Close()
+
+	_, err := GetFfprobeData(t.Context(), server.URL+"/snapshot.png")
+	if err == nil {
+		t.Fatal("expected network URL to be rejected")
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("ffprobe contacted network URL %d times", got)
+	}
+}
+
+func TestGenerateStaticThumbnailRejectsNetworkURL(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer server.Close()
+
+	thumbnailPath := filepath.Join(t.TempDir(), "thumbnail.jpg")
+	err := GenerateStaticThumbnail(t.Context(), server.URL+"/snapshot.png", 0, thumbnailPath, "")
+	if err == nil {
+		t.Fatal("expected network URL to be rejected")
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("ffmpeg contacted network URL %d times", got)
+	}
+}
+
+func TestGenerateStaticThumbnailGeneratesLocalThumbnail(t *testing.T) {
+	tmpDir := t.TempDir()
+	videoPath := createDummyVideo(t, tmpDir)
+	thumbnailPath := filepath.Join(tmpDir, "thumbnail.jpg")
+
+	if err := GenerateStaticThumbnail(t.Context(), videoPath, 0, thumbnailPath, ""); err != nil {
+		t.Fatalf("GenerateStaticThumbnail failed: %v", err)
+	}
+	info, err := os.Stat(thumbnailPath)
+	if err != nil {
+		t.Fatalf("thumbnail was not generated: %v", err)
+	}
+	if info.Size() == 0 {
+		t.Fatal("generated thumbnail is empty")
 	}
 }
 func TestGetFfprobeVideoData_Success(t *testing.T) {

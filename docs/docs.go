@@ -1600,7 +1600,7 @@ const docTemplate = `{
             }
         },
         "/live/check": {
-            "get": {
+            "post": {
                 "security": [
                     {
                         "ApiKeyAuth": []
@@ -3879,6 +3879,24 @@ const docTemplate = `{
                         "description": "Comma-separated archive statuses: queued,running,finalizing,completed,failed",
                         "name": "status",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search query (title, external ID, channel name/ID, or exact VOD/channel UUID)",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: date, views, local_views, created, title, type, locked, storage_size_bytes, channel",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort order: asc or desc",
+                        "name": "order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -5443,12 +5461,14 @@ const docTemplate = `{
                             "type": "boolean"
                         },
                         "temp_dir_critical_threshold_gb": {
-                            "description": "Hard stop threshold in GB.",
-                            "type": "integer"
+                            "description": "Stop live captures at or below this much free space (GB).",
+                            "type": "integer",
+                            "minimum": 0
                         },
                         "temp_dir_warning_threshold_gb": {
-                            "description": "New archives are paused at or below the warning threshold so\nin-flight work can drain. Live captures are stopped at or below\nthe critical threshold to avoid corrupting them on a full disk.",
-                            "type": "integer"
+                            "description": "Pause new archives at or below this much free space (GB).",
+                            "type": "integer",
+                            "minimum": 0
                         }
                     }
                 },
@@ -6981,6 +7001,7 @@ const docTemplate = `{
                 },
                 "new_password": {
                     "type": "string",
+                    "maxLength": 72,
                     "minLength": 8
                 },
                 "old_password": {
@@ -7068,7 +7089,8 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "retention_days": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -7125,7 +7147,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "duration": {
-                    "type": "integer"
+                    "type": "integer",
+                    "maximum": 7776000,
+                    "minimum": 1
                 },
                 "ext_id": {
                     "type": "string",
@@ -7202,7 +7226,8 @@ const docTemplate = `{
                     "minLength": 1
                 },
                 "views": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "web_thumbnail_path": {
                     "type": "string",
@@ -7387,6 +7412,7 @@ const docTemplate = `{
             "properties": {
                 "password": {
                     "type": "string",
+                    "maxLength": 72,
                     "minLength": 8
                 },
                 "username": {

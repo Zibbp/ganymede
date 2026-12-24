@@ -1,11 +1,14 @@
 package http_test
 
 import (
+	"fmt"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zibbp/ganymede/ent"
 	internalHttp "github.com/zibbp/ganymede/internal/transport/http"
 	"github.com/zibbp/ganymede/internal/utils"
@@ -126,4 +129,32 @@ func (s *HttpTestService) AuthLogout(t *testing.T) {
 	obj := s.E.POST("/auth/logout").Expect().Status(http.StatusOK).JSON().Object()
 
 	obj.Value("success").IsEqual(true)
+}
+
+func TestSessionRevocationAfterPasswordChange(t *testing.T) {
+	e, err := tests.SetupHTTP(t)
+	require.NoError(t, err)
+
+	second := httpexpect.WithConfig(httpexpect.Config{
+		BaseURL:  fmt.Sprintf("http://localhost:%s/api/v1", os.Getenv("APP_PORT")),
+		Reporter: httpexpect.NewAssertReporter(t),
+		Client: &http.Client{
+			Jar: httpexpect.NewCookieJar(),
+		},
+	})
+
+	e.POST("/auth/login").WithJSON(internalHttp.LoginRequest{Username: "admin", Password: "ganymede"}).Expect().Status(http.StatusOK)
+	second.POST("/auth/login").WithJSON(internalHttp.LoginRequest{Username: "admin", Password: "ganymede"}).Expect().Status(http.StatusOK)
+	second.GET("/auth/me").Expect().Status(http.StatusOK)
+
+	e.POST("/auth/change-password").WithJSON(internalHttp.ChangePasswordRequest{
+		OldPassword:        "ganymede",
+		NewPassword:        "ganymede1",
+		ConfirmNewPassword: "ganymede1",
+	}).Expect().Status(http.StatusOK)
+
+	// Other sessions are invalidated, while the session that changed the
+	// password remains valid after token rotation.
+	second.GET("/auth/me").Expect().Status(http.StatusUnauthorized)
+	e.GET("/auth/me").Expect().Status(http.StatusOK)
 }

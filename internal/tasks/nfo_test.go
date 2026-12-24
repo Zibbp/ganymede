@@ -14,6 +14,21 @@ import (
 	"github.com/zibbp/ganymede/internal/utils"
 )
 
+func setupNFOMediaDir(t *testing.T, fileName string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	videosDir := filepath.Join(root, "videos")
+	tempDir := filepath.Join(root, "temp")
+	dir := filepath.Join(videosDir, "channel", "archive")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.MkdirAll(tempDir, 0o755))
+	t.Setenv("VIDEOS_DIR", videosDir)
+	t.Setenv("TEMP_DIR", tempDir)
+	t.Setenv("TWITCH_CLIENT_ID", "test")
+	t.Setenv("TWITCH_CLIENT_SECRET", "test")
+	return dir, filepath.Join(dir, fileName)
+}
+
 type testMovieNFO struct {
 	Title     string   `xml:"title"`
 	Premiered string   `xml:"premiered"`
@@ -27,10 +42,7 @@ type testMovieNFO struct {
 }
 
 func TestEnsureVideoNFOCreatesCoreMetadata(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	mediaPath := filepath.Join(dir, "vod.mp4")
+	dir, mediaPath := setupNFOMediaDir(t, "vod.mp4")
 	require.NoError(t, os.WriteFile(mediaPath, []byte("video"), 0o644))
 
 	video := &ent.Vod{
@@ -70,10 +82,7 @@ func TestEnsureVideoNFOCreatesCoreMetadata(t *testing.T) {
 }
 
 func TestEnsureVideoNFOSupportsHLSAndChannelNameFallback(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	mediaPath := filepath.Join(dir, "index.m3u8")
+	dir, mediaPath := setupNFOMediaDir(t, "index.m3u8")
 	require.NoError(t, os.WriteFile(mediaPath, []byte("#EXTM3U"), 0o644))
 	video := &ent.Vod{
 		ID:        uuid.New(),
@@ -94,10 +103,7 @@ func TestEnsureVideoNFOSupportsHLSAndChannelNameFallback(t *testing.T) {
 }
 
 func TestEnsureVideoNFOPreservesExistingSidecar(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	mediaPath := filepath.Join(dir, "vod.mp4")
+	dir, mediaPath := setupNFOMediaDir(t, "vod.mp4")
 	nfoPath := filepath.Join(dir, "vod.nfo")
 	require.NoError(t, os.WriteFile(mediaPath, []byte("video"), 0o644))
 	require.NoError(t, os.WriteFile(nfoPath, []byte("user-authored"), 0o600))
@@ -118,13 +124,11 @@ func TestEnsureVideoNFOPreservesExistingSidecar(t *testing.T) {
 }
 
 func TestEnsureVideoNFOSkipsMissingMedia(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
+	dir, mediaPath := setupNFOMediaDir(t, "missing.mp4")
 	video := &ent.Vod{
 		ID:        uuid.New(),
 		Title:     "Missing archive",
-		VideoPath: filepath.Join(dir, "missing.mp4"),
+		VideoPath: mediaPath,
 	}
 
 	require.NoError(t, ensureVideoNFO(zerolog.Nop(), video))

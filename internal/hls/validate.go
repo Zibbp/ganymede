@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/bluenviron/gohlslib/v2/pkg/playlist"
+	"github.com/zibbp/ganymede/internal/utils"
 )
 
 // ValidateMediaPlaylistFiles verifies that a local media playlist references usable files.
@@ -29,7 +30,11 @@ func ValidateMediaPlaylistFiles(path string) error {
 		if err != nil || u.IsAbs() || u.Host != "" {
 			return fmt.Errorf("invalid local HLS media URI %q", rawURI)
 		}
-		mediaPath := filepath.Join(filepath.Dir(path), filepath.FromSlash(u.Path))
+		baseDir := filepath.Dir(path)
+		mediaPath := filepath.Join(baseDir, filepath.FromSlash(u.Path))
+		if err := utils.ValidatePathWithinRoots(mediaPath, baseDir); err != nil {
+			return fmt.Errorf("HLS media URI %q escapes playlist directory: %w", rawURI, err)
+		}
 		info, err := os.Stat(mediaPath)
 		if err != nil {
 			return fmt.Errorf("missing HLS media file %s: %w", mediaPath, err)

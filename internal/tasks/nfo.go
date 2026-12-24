@@ -17,6 +17,7 @@ import (
 	entVod "github.com/zibbp/ganymede/ent/vod"
 	"github.com/zibbp/ganymede/internal/nfo"
 	"github.com/zibbp/ganymede/internal/utils"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 // GenerateNFOFilesArgs generates a sidecar for one video when VideoID is set,
@@ -115,6 +116,9 @@ func ensureVideoNFO(logger zerolog.Logger, video *ent.Vod) error {
 	if video.VideoPath == "" {
 		logger.Warn().Str("video_id", video.ID.String()).Msg("video has no media path; skipping NFO generation")
 		return nil
+	}
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return fmt.Errorf("invalid video paths: %w", err)
 	}
 
 	sidecarPath, err := nfo.SidecarPath(video.VideoPath)

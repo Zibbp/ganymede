@@ -50,7 +50,7 @@ func (s *Service) AdminGetUsers(c echo.Context) ([]*ent.User, error) {
 func (s *Service) AdminGetUser(c echo.Context, uID uuid.UUID) (*ent.User, error) {
 	u, err := s.Store.Client.User.Query().Where(user.ID(uID)).Only(c.Request().Context())
 	if err != nil {
-		return nil, fmt.Errorf("error getting user: %v", err)
+		return nil, fmt.Errorf("error getting user: %w", err)
 	}
 	return u, nil
 }

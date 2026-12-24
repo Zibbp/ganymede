@@ -1,5 +1,5 @@
 import axios from "axios";
-import { env } from "next-runtime-env";
+import { env } from "@/app/lib/runtimeEnv";
 import { useRouter } from "next/navigation";
 import useAuthStore from "../store/useAuthStore";
 import { showNotification } from "@mantine/notifications";
@@ -15,6 +15,9 @@ const useAxios = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
+  // Public read hooks can hit routes gated by REQUIRE_LOGIN/FORCE_LOGIN, so
+  // always include the session cookie when the API is on another origin.
+  withCredentials: true,
 });
 
 export const useAxiosPrivate = () => {
@@ -35,36 +38,29 @@ export const useAxiosPrivate = () => {
     },
     async (err) => {
       const prevRequest = err?.config;
-      console.log(err);
-      if (err.response.status === 401 && !prevRequest?.sent) {
+      const status = err?.response?.status;
+      const authState = useAuthStore.getState();
+      const hadIdentity = !!authState.user?.id || authState.isLoggedIn;
+      if (status === 401 && !prevRequest?.sent) {
         console.debug("401 detected in private request");
-        // clear auth store
+        // clear auth state and any cached privileged server data
         logout();
 
-        router.push("/login");
-        prevRequest.sent = true;
-        // try {
-        //   if (useUserStore.getState().oauth == true) {
-        //     await refreshOAuthAccessToken();
-        //   } else {
-        //     await refreshAccessToken();
-        //   }
-
-        //   console.debug("New access token received - retrying request");
-        //   prevRequest.headers["Content-Type"] = "application/json";
-        //   delete prevRequest.headers;
-        //   return axiosInstance.request(prevRequest);
-        // } catch (err) {
-        //   console.error(
-        //     "Failed to refresh access token - redirecting to login"
-        //   );
-        // }
+        if (hadIdentity) {
+          router.push("/login");
+        }
+        if (prevRequest) prevRequest.sent = true;
       }
-      showNotification({
-        color: "red",
-        title: "Request error",
-        message: err.response.data.message,
-      });
+      if (!(status === 401 && !hadIdentity)) {
+        showNotification({
+          color: "red",
+          title: "Request error",
+          message:
+            err?.response?.data?.message ||
+            err?.message ||
+            "Request failed",
+        });
+      }
       return Promise.reject(err);
     }
   );

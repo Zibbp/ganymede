@@ -54,6 +54,7 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 		// Try fast method: seek to time and select I-frame
 		argsSelect := []string{
 			"-hide_banner", "-an",
+			"-protocol_whitelist", "file,pipe",
 			"-ss", strconv.Itoa(t),
 			"-i", config.Video,
 			"-frames:v", "1",
@@ -82,6 +83,7 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 		// Fallback method
 		argsFallback := []string{
 			"-hide_banner", "-an",
+			"-protocol_whitelist", "file,pipe",
 			"-ss", strconv.Itoa(t),
 			"-i", config.Video,
 			"-vframes", "1",
@@ -98,8 +100,8 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 			log.Printf("thumbnail failed for t=%d: firstErr=%v firstOut=%s\nsecondErr=%v secondOut=%s",
 				t, err, string(out), err2, string(out2))
 			consecutiveMissingThumbnails++
-			if generatedThumbnails > 0 && consecutiveMissingThumbnails >= 2 {
-				log.Warn().Int("time", t).Msg("stopping sprite extraction after consecutive out-of-range thumbnails")
+			if consecutiveMissingThumbnails >= 5 {
+				log.Warn().Int("time", t).Msg("stopping sprite extraction after repeated thumbnail failures")
 				break
 			}
 			continue
@@ -109,8 +111,8 @@ func GenerateThumbnails(ctx context.Context, config GenerateThumbnailsInput) err
 		if fi, statErr := os.Stat(outputPath); statErr != nil || fi.Size() == 0 {
 			log.Printf("thumbnail generated but file missing or zero-sized for t=%d (path=%s)", t, outputPath)
 			consecutiveMissingThumbnails++
-			if generatedThumbnails > 0 && consecutiveMissingThumbnails >= 2 {
-				log.Warn().Int("time", t).Msg("stopping sprite extraction after consecutive out-of-range thumbnails")
+			if consecutiveMissingThumbnails >= 5 {
+				log.Warn().Int("time", t).Msg("stopping sprite extraction after repeated thumbnail failures")
 				break
 			}
 			continue

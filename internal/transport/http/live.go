@@ -331,7 +331,7 @@ func (h *Handler) DeleteLiveWatchedChannel(c echo.Context) error {
 //	@Produce		json
 //	@Success		200	{object}	string
 //	@Failure		500	{object}	utils.ErrorResponse
-//	@Router			/live/check [get]
+//	@Router			/live/check [post]
 //	@Security		ApiKeyAuth
 func (h *Handler) Check(c echo.Context) error {
 	err := h.Service.LiveService.Check(c.Request().Context())

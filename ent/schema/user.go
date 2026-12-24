@@ -20,6 +20,7 @@ func (User) Fields() []ent.Field {
 		field.String("sub").Unique().Optional(),
 		field.String("username").Unique(),
 		field.String("password").Sensitive().Optional(),
+		field.Int64("session_generation").Default(0).StructTag(`json:"-"`),
 		field.Bool("oauth").Default(false),
 		field.Enum("role").GoType(utils.Role("")).Default(string(utils.UserRole)),
 		field.String("webhook").Optional(),

@@ -3,11 +3,19 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 
+	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/internal/utils"
 )
+
+// SecretMask replaces secrets in API responses. Update handlers restore the
+// stored value when a client submits this mask unchanged.
+const SecretMask = "********"
 
 // Config is the main application configuration saved to disk and used in memory.
 type Config struct {
@@ -25,8 +33,8 @@ type Config struct {
 		GenerateSpriteThumbnails   bool `json:"generate_sprite_thumbnails"`                      // Generate sprite thumbnails for scrubbing.
 		GenerateNFOFiles           bool `json:"generate_nfo_files"`                              // Generate Kodi-compatible NFO sidecars for archived videos.
 		StorageCheckEnabled        bool `json:"storage_check_enabled"`                           // Pause new archives when the temp directory is low on space.
-		TempDirWarningThresholdGB  int  `json:"temp_dir_warning_threshold_gb" validate:"gte=0"`  // Pause new archives below this much free space (GB).
-		TempDirCriticalThresholdGB int  `json:"temp_dir_critical_threshold_gb" validate:"gte=0"` // Stop live captures below this much free space (GB).
+		TempDirWarningThresholdGB  int  `json:"temp_dir_warning_threshold_gb" validate:"gte=0"`  // Pause new archives at or below this much free space (GB).
+		TempDirCriticalThresholdGB int  `json:"temp_dir_critical_threshold_gb" validate:"gte=0"` // Stop live captures at or below this much free space (GB).
 	} `json:"archive"`
 	StorageTemplates StorageTemplate `json:"storage_templates"` // Storage folder/file templates.
 	Livestream       struct {
@@ -63,6 +71,126 @@ type LegacyNotification struct {
 	IsLiveWebhookUrl       string `json:"is_live_webhook_url"`
 	IsLiveTemplate         string `json:"is_live_template"`
 	IsLiveEnabled          bool   `json:"is_live_enabled"`
+}
+
+// ValidateConfig checks configuration values that are used to build external
+// tool arguments or URLs. It is called for API updates and should keep
+// legitimate customization working while rejecting command-execution options.
+func ValidateConfig(cfg *Config) error {
+	if cfg == nil {
+		return fmt.Errorf("config is nil")
+	}
+	if cfg.LiveCheckInterval <= 0 {
+		return fmt.Errorf("live_check_interval_seconds must be greater than 0")
+	}
+	if cfg.VideoCheckInterval <= 0 {
+		return fmt.Errorf("video_check_interval_minutes must be greater than 0")
+	}
+	if cfg.LogRetentionDays < 0 {
+		return fmt.Errorf("log_retention_days must not be negative")
+	}
+	if err := validateYtDlpArgs(cfg.Parameters.YtDlpVideo); err != nil {
+		return err
+	}
+	for i, proxy := range cfg.Livestream.Proxies {
+		u, err := url.Parse(strings.TrimSpace(proxy.URL))
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return fmt.Errorf("livestream proxies[%d].url is invalid", i)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h" {
+			return fmt.Errorf("livestream proxies[%d].url has unsupported scheme %q", i, u.Scheme)
+		}
+		if strings.ContainsAny(proxy.Header, "\r\n") {
+			return fmt.Errorf("livestream proxies[%d].header contains invalid characters", i)
+		}
+	}
+	return nil
+}
+
+// SensitiveSettingsChanged reports whether an update touches fields that can
+// alter command execution paths, storage layout, network behavior, or secrets.
+// API keys need config:admin (not just config:write) to change these.
+func SensitiveSettingsChanged(oldCfg, newCfg *Config) bool {
+	if oldCfg == nil || newCfg == nil {
+		return true
+	}
+	if oldCfg.Parameters != newCfg.Parameters || oldCfg.StorageTemplates != newCfg.StorageTemplates {
+		return true
+	}
+	if oldCfg.RegistrationEnabled != newCfg.RegistrationEnabled || oldCfg.ApiKeysEnabled != newCfg.ApiKeysEnabled {
+		return true
+	}
+	if oldCfg.Livestream.ProxyEnabled != newCfg.Livestream.ProxyEnabled ||
+		oldCfg.Livestream.ProxyParameters != newCfg.Livestream.ProxyParameters ||
+		!stringSlicesEqual(oldCfg.Livestream.ProxyWhitelist, newCfg.Livestream.ProxyWhitelist) ||
+		!proxySlicesEqual(oldCfg.Livestream.Proxies, newCfg.Livestream.Proxies) {
+		return true
+	}
+	if (oldCfg.Notifications == nil) != (newCfg.Notifications == nil) {
+		return true
+	}
+	if oldCfg.Notifications != nil && *oldCfg.Notifications != *newCfg.Notifications {
+		return true
+	}
+	return false
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func proxySlicesEqual(a, b []ProxyListItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func validateYtDlpArgs(args string) error {
+	dangerousPrefixes := []string{
+		"--exec", "--config-location", "--config-locations", "--load-info-json",
+		"--batch-file", "--cookies", "--cookies-from-browser", "--plugin-dirs",
+		"--ffmpeg-location", "--download-archive", "--alias", "--update",
+		"--output", "--paths", "--print-to-file", "--write-info-json",
+	}
+	optionMatches := func(arg, prefix string) bool {
+		return arg == prefix || strings.HasPrefix(arg, prefix+"=") ||
+			strings.HasPrefix(arg, prefix+" ") || strings.HasPrefix(arg, prefix+"\t")
+	}
+	for _, raw := range strings.Split(args, ",") {
+		arg := strings.TrimSpace(raw)
+		if arg == "" {
+			continue
+		}
+		switch {
+		case optionMatches(arg, "-o") || strings.HasPrefix(arg, "-o") || strings.HasPrefix(arg, "-P"):
+			return fmt.Errorf("yt_dlp_video contains unsupported output/path option %q", arg)
+		case optionMatches(arg, "-a") || strings.HasPrefix(arg, "-a"):
+			return fmt.Errorf("yt_dlp_video contains unsupported batch option %q", arg)
+		case strings.HasPrefix(arg, "--exec"):
+			return fmt.Errorf("yt_dlp_video contains unsupported execution option %q", arg)
+		}
+		for _, prefix := range dangerousPrefixes {
+			if optionMatches(arg, prefix) {
+				return fmt.Errorf("yt_dlp_video contains unsupported option %q", arg)
+			}
+		}
+	}
+	return nil
 }
 
 // ReadLegacyNotifications reads the old config.json and returns any legacy notification settings.
@@ -193,14 +321,20 @@ func saveConfigUnsafe(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configFile, data, 0644)
+	if err := os.WriteFile(configFile, data, 0600); err != nil {
+		return err
+	}
+	if err := os.Chmod(configFile, 0600); err != nil {
+		log.Warn().Err(err).Str("path", configFile).Msg("failed to enforce config file permissions")
+	}
+	return nil
 }
 
 // SetDefaults initializes all fields of Config to their default values.
 func (c *Config) SetDefaults() {
 	c.LiveCheckInterval = 300
 	c.VideoCheckInterval = 180
-	c.RegistrationEnabled = true
+	c.RegistrationEnabled = false
 	c.Parameters.TwitchToken = ""
 	c.Parameters.VideoConvert = "-c:v copy -c:a copy"
 	c.Parameters.ChatRender = "-h 1440 -w 340 --framerate 30 --font Inter --font-size 13"

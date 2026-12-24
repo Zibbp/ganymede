@@ -22,7 +22,7 @@
     "@videojs/core": "^10.6.0",
     "@videojs/hlsjs-video": "^10.6.0",
     "@videojs/react": "^10.6.0",
-    "axios": "^1.21.1",
+    "axios": "^1.23.0",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "dayjs": "^1.11.23",
@@ -30,9 +30,8 @@
     "embla-carousel-react": "^8.6.0",
     "lodash": "^4.18.1",
     "mantine-datatable": "^9.8.4",
-    "next": "^16.4.6",
+    "next": "^16.5.3",
     "next-intl": "^4.15.3",
-    "next-runtime-env": "^3.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -42,6 +41,11 @@
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
+  "overrides": {
+    "es-toolkit": "1.54.0",
+    "postcss-selector-parser": "7.2.1",
+    "semver": "7.8.6"
+  },
   "devDependencies": {
     "@tanstack/eslint-plugin-query": "^5.108.3",
     "@types/lodash": "^4.17.27",
@@ -49,7 +53,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^10.15.0",
-    "eslint-config-next": "^16.4.6",
+    "eslint-config-next": "^16.5.3",
     "postcss": "^8.5.33",
     "postcss-preset-mantine": "^1.18.0",
     "postcss-simple-vars": "^7.0.1",

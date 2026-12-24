@@ -14,6 +14,8 @@ import (
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/storagetemplate"
+	"github.com/zibbp/ganymede/internal/utils"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 type GenerateStaticThumbnailArgs struct {
@@ -51,6 +53,13 @@ func (w GenerateStaticThubmnailWorker) Work(ctx context.Context, job *river.Job[
 	video, err := store.Client.Vod.Get(ctx, videoUUID)
 	if err != nil {
 		return err
+	}
+
+	if video.Duration <= 0 {
+		return fmt.Errorf("invalid video duration %d", video.Duration)
+	}
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return fmt.Errorf("invalid video paths: %w", err)
 	}
 
 	// get random time
@@ -117,13 +126,10 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 
 	logger.Info().Str("video_id", video.ID.String()).Msg("generating sprite thumbnails for video")
 
-	env := config.GetEnvConfig()
-
-	// Create temp directory
-	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
-	if err != nil {
-		return err
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return fmt.Errorf("invalid video paths: %w", err)
 	}
+	env := config.GetEnvConfig()
 
 	// Derive rootVideoPath from the stored ThumbnailPath (which is always at
 	// {rootVideoPath}/{fileName}-thumbnail.jpg) rather than re-resolving the
@@ -141,11 +147,28 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 		})
 		if chErr != nil {
 			log.Warn().Err(chErr).Msg("error resolving channel folder template, falling back to channel login name")
-			channelFolderName = channel.Name
+			channelFolderName = utils.SanitizeFileName(channel.Name)
 		}
 		rootVideoPath = fmt.Sprintf("%s/%s/%s", env.VideosDir, channelFolderName, video.FolderName)
 	}
 	spritesDirectory := fmt.Sprintf("%s/sprites", rootVideoPath)
+	if err := utils.ValidatePathWithinRoots(spritesDirectory, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid sprites directory: %w", err)
+	}
+	if err := utils.ValidatePathWithinRoots(spritesDirectory, rootVideoPath); err != nil {
+		return fmt.Errorf("invalid sprites directory: %w", err)
+	}
+
+	// Create temp directory only after all path validation has passed.
+	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.RemoveAll(tmpThumbnailsDirectory); err != nil {
+			log.Debug().Err(err).Str("path", tmpThumbnailsDirectory).Msg("failed to remove temporary thumbnail directory")
+		}
+	}()
 
 	err = os.MkdirAll(spritesDirectory, os.ModePerm)
 	if err != nil {
@@ -203,12 +226,6 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 	_, err = video.Update().SetSpriteThumbnailsEnabled(true).SetSpriteThumbnailsImages(spritePaths).SetSpriteThumbnailsInterval(thumbnailInterval).SetSpriteThumbnailsRows(spriteTilesY).SetSpriteThumbnailsColumns(spriteTilesX).SetSpriteThumbnailsWidth(thumbnailWidth).SetSpriteThumbnailsHeight(thumbnailHeight).Save(ctx)
 	if err != nil {
 		return fmt.Errorf("error updating video: %v", err)
-	}
-
-	// Delete temporary thumbnail directory
-	err = os.RemoveAll(tmpThumbnailsDirectory)
-	if err != nil {
-		return err
 	}
 
 	logger.Info().Str("video_id", video.ID.String()).Msg("generated video thumbnail sprites")

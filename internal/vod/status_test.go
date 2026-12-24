@@ -30,7 +30,7 @@ func TestArchiveStatusFilters(t *testing.T) {
 	c := echo.New().NewContext(httptest.NewRequest("GET", "/", nil), httptest.NewRecorder())
 	service := vods.NewService(store, nil, nil)
 	for _, filter := range [][]utils.ArchiveStatus{{utils.ArchiveCompleted}, {utils.ArchiveFailed, utils.ArchiveRunning}, nil} {
-		result, err := service.GetVodsPagination(c, 1, 0, channel.ID, nil, uuid.Nil, filter, "", "")
+		result, err := service.GetVodsPagination(c, 1, 0, channel.ID, nil, uuid.Nil, filter, "", utils.SortDate, utils.SortOrderDesc)
 		require.NoError(t, err)
 		count := len(filter)
 		if filter == nil {

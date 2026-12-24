@@ -12,7 +12,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { setUserLocale } from '../services/locale';
 import { useTranslations } from 'next-intl';
-import { env } from 'next-runtime-env';
+import { env } from '@/app/lib/runtimeEnv';
 
 interface NavLink {
   link: string;
@@ -54,7 +54,7 @@ export function Navbar() {
     },
     { link: '/playlists', label: t('links.playlists') },
     { link: '/queue', label: t('links.queue'), auth: true, role: UserRole.Editor },
-    { link: '/riverui//', label: t('links.tasks'), auth: true, role: UserRole.Editor },
+    { link: '/riverui/', label: t('links.tasks'), auth: true, role: UserRole.Admin },
     {
       link: '#',
       label: t('adminLinks.admin'),
@@ -80,7 +80,7 @@ export function Navbar() {
   const handleLogout = async () => {
     try {
       await authLogout(); // server-side logout to clear session and cookies
-      logout(); // clear store
+      logout(); // clear store and cached queries/mutations
       router.push("/");
     } catch (error) {
       console.error(t('errorLoggingOut'), error);

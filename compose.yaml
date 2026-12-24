@@ -34,7 +34,7 @@ services:
       timeout: 10s
   ganymede-db:
     container_name: ganymede-db
-    image: postgres:14
+    image: postgres:17
     volumes:
       - "${DB_HOST_DIR}:/var/lib/postgresql/data"
     environment:

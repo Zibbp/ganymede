@@ -7,6 +7,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/ent"
+	entVod "github.com/zibbp/ganymede/ent/vod"
 	"github.com/zibbp/ganymede/internal/utils"
 )
 
@@ -105,10 +106,24 @@ func (db *Database) VideosDirMigrate(ctx context.Context, videosDir string) erro
 // TempDirMigrate migrates the temp directory if it has changed.
 // It will do nothing if the temp directory has not changed.
 func (db *Database) TempDirMigrate(ctx context.Context, tempDir string) error {
-	// get latest video from database
-	video, err := db.Client.Vod.Query().WithChannel().Limit(1).Order(ent.Desc("created_at")).First(ctx)
+	// Find the newest video that actually has temporary paths. HTTP-imported
+	// VODs can have empty temp paths and must not hide older migrated rows.
+	video, err := db.Client.Vod.Query().
+		WithChannel().
+		Where(entVod.Or(
+			entVod.TmpVideoDownloadPathNEQ(""),
+			entVod.TmpVideoConvertPathNEQ(""),
+			entVod.TmpChatDownloadPathNEQ(""),
+			entVod.TmpLiveChatDownloadPathNEQ(""),
+			entVod.TmpLiveChatConvertPathNEQ(""),
+			entVod.TmpChatRenderPathNEQ(""),
+			entVod.TmpVideoHlsPathNEQ(""),
+		)).
+		Limit(1).
+		Order(ent.Desc("created_at")).
+		First(ctx)
 	if err != nil {
-		// no videos found, likely a new instance. Return gracefully
+		// no videos with temp paths, likely a new instance. Return gracefully
 		if _, ok := err.(*ent.NotFoundError); ok {
 			return nil
 		} else {
@@ -116,12 +131,21 @@ func (db *Database) TempDirMigrate(ctx context.Context, tempDir string) error {
 		}
 	}
 
-	if video.TmpVideoDownloadPath == "" {
-		return nil
+	// get path of current temp directory from any populated temp path
+	sampleTempPath := video.TmpVideoDownloadPath
+	for _, candidate := range []string{
+		video.TmpVideoConvertPath,
+		video.TmpChatDownloadPath,
+		video.TmpLiveChatDownloadPath,
+		video.TmpLiveChatConvertPath,
+		video.TmpChatRenderPath,
+		video.TmpVideoHlsPath,
+	} {
+		if sampleTempPath == "" {
+			sampleTempPath = candidate
+		}
 	}
-
-	// get path of current videos directory
-	oldTmpVideoDownloadPath := utils.GetPathBeforePartial(video.TmpVideoDownloadPath, video.ID.String())
+	oldTmpVideoDownloadPath := utils.GetPathBeforePartial(sampleTempPath, video.ID.String())
 	oldTmpVideoDownloadPath = strings.TrimRight(oldTmpVideoDownloadPath, "/")
 
 	// check if videos directory has changed

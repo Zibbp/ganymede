@@ -106,6 +106,16 @@ export enum VideoOrder {
   Desc = "desc",
 }
 
+export enum AdminVideoSortBy {
+  Date = "date",
+  Created = "created",
+  Title = "title",
+  Type = "type",
+  Locked = "locked",
+  StorageSize = "storage_size_bytes",
+  Channel = "channel",
+}
+
 export enum SearchField {
   Title = "title",
   Notes = "notes",
@@ -188,8 +198,9 @@ type FetchVideosFilterOptions = {
   channel_id?: string;
   playlist_id?: string;
   statuses?: ArchiveStatus[];
-  sort_by?: VideoSortBy;
+  sort_by?: VideoSortBy | AdminVideoSortBy;
   order?: VideoOrder;
+  q?: string;
 };
 
 const fetchVideosFilter = async (
@@ -199,8 +210,9 @@ const fetchVideosFilter = async (
   channel_id?: string,
   playlist_id?: string,
   statuses?: ArchiveStatus[],
-  sort_by?: VideoSortBy,
-  order?: VideoOrder
+  sort_by?: VideoSortBy | AdminVideoSortBy,
+  order?: VideoOrder,
+  q?: string
 ): Promise<PaginationResponse<Array<Video>>> => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const queryParams: { [key: string]: any } = {};
@@ -223,6 +235,9 @@ const fetchVideosFilter = async (
   }
   if (order) {
     queryParams.order = order;
+  }
+  if (q) {
+    queryParams.q = q;
   }
 
   const response = await useAxios.get<
@@ -248,6 +263,7 @@ const useFetchVideosFilter = (params: FetchVideosFilterOptions) => {
     statuses,
     sort_by,
     order,
+    q,
   } = params;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -262,6 +278,7 @@ const useFetchVideosFilter = (params: FetchVideosFilterOptions) => {
       statuses,
       sort_by,
       order,
+      q,
     ];
   } else if (playlist_id) {
     queryKey = [
@@ -273,9 +290,10 @@ const useFetchVideosFilter = (params: FetchVideosFilterOptions) => {
       statuses,
       sort_by,
       order,
+      q,
     ];
   } else {
-    queryKey = ["videos", limit, offset, types, statuses, sort_by, order]; // Fetch videos without channel_id or playlist_id
+    queryKey = ["videos", limit, offset, types, statuses, sort_by, order, q]; // Fetch videos without channel_id or playlist_id
   }
 
   return useQuery<PaginationResponse<Array<Video>>, Error>({
@@ -289,7 +307,8 @@ const useFetchVideosFilter = (params: FetchVideosFilterOptions) => {
         playlist_id,
         statuses,
         sort_by,
-        order
+        order,
+        q
       ),
     placeholderData: keepPreviousData, // previous data is kept until the new data is swapped in. This prevents flashing when changing pages, filtering, etc.
     refetchInterval: (query) => query.state.data?.data.some(video => isArchiveActive(video.status)) ? 5000 : false,
@@ -420,18 +439,6 @@ const useDeleteVideo = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["videos"] });
     },
-  });
-};
-
-const getVideosNoPaginate = async (): Promise<Array<Video>> => {
-  const response = await useAxios.get(`/api/v1/vod`);
-  return response.data.data;
-};
-
-const useGetVideosNoPaginate = () => {
-  return useQuery({
-    queryKey: ["videos"],
-    queryFn: () => getVideosNoPaginate(),
   });
 };
 
@@ -702,7 +709,6 @@ export {
   useFetchVideo,
   useGetPlaylistsForVideo,
   useDeleteVideo,
-  useGetVideosNoPaginate,
   useCreateVideo,
   useEditVideo,
   useLockVideo,

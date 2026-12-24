@@ -412,6 +412,7 @@ var (
 		{Name: "sub", Type: field.TypeString, Unique: true, Nullable: true},
 		{Name: "username", Type: field.TypeString, Unique: true},
 		{Name: "password", Type: field.TypeString, Nullable: true},
+		{Name: "session_generation", Type: field.TypeInt64, Default: 0},
 		{Name: "oauth", Type: field.TypeBool, Default: false},
 		{Name: "role", Type: field.TypeEnum, Enums: []string{"admin", "editor", "archiver", "user", "system"}, Default: "user"},
 		{Name: "webhook", Type: field.TypeString, Nullable: true},

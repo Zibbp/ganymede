@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,4 +32,13 @@ func TestRoleFromGroups(t *testing.T) {
 		assert.False(t, ok)
 		assert.Empty(t, role)
 	})
+}
+
+func TestValidatePasswordLength(t *testing.T) {
+	assert.NoError(t, validatePasswordLength("short"))
+	assert.NoError(t, validatePasswordLength(strings.Repeat("a", 72)))
+	assert.ErrorIs(t, validatePasswordLength(strings.Repeat("a", 73)), ErrPasswordTooLong)
+	// Multi-byte characters count by bytes for bcrypt's limit.
+	assert.NoError(t, validatePasswordLength("é"+strings.Repeat("a", 70)))
+	assert.ErrorIs(t, validatePasswordLength("é"+strings.Repeat("a", 71)), ErrPasswordTooLong)
 }
