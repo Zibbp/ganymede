@@ -133,6 +133,12 @@ func isStrictlyWithin(root, path string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
+// ResolvePathWithSymlinks resolves symlinks for the deepest existing ancestor
+// of path and appends any remaining components.
+func ResolvePathWithSymlinks(path string) (string, error) {
+	return resolvePathWithSymlinks(path)
+}
+
 // resolvePathWithSymlinks resolves symlinks for the deepest existing ancestor
 // of path and appends the remaining components. This also catches dangling
 // symlinks as invalid because EvalSymlinks fails for them.

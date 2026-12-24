@@ -77,7 +77,7 @@ func TestGetVodsPaginationSearchAndAdminSorting(t *testing.T) {
 		require.Equal(t, 1, result.TotalCount)
 		require.Equal(t, v2.ID, result.Data[0].ID)
 
-		result, err = service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, v2.StreamedAt.Format("2006-01-02"), utils.SortDate, utils.SortOrderDesc)
+		result, err = service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, v2.StreamedAt.UTC().Format("2006-01-02"), utils.SortDate, utils.SortOrderDesc)
 		require.NoError(t, err)
 		require.GreaterOrEqual(t, result.TotalCount, 1)
 		found := false
@@ -88,6 +88,12 @@ func TestGetVodsPaginationSearchAndAdminSorting(t *testing.T) {
 			}
 		}
 		require.True(t, found)
+	})
+
+	t.Run("literal wildcard search does not match everything", func(t *testing.T) {
+		result, err := service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, "%", utils.SortDate, utils.SortOrderDesc)
+		require.NoError(t, err)
+		require.Zero(t, result.TotalCount)
 	})
 
 	t.Run("search channel name and external id", func(t *testing.T) {

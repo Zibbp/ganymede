@@ -21,6 +21,28 @@ function normalizeMediaPath(path: string): string {
 
 // Build the URL for a media path. Paths are absolute in production and relative
 // in development, so make them start with "/" first.
+// Media requests need credentials only when the URL is served by the API (or
+// same-origin). Cross-origin CDN media is public/static and uses anonymous
+// CORS so wildcard CDN responses remain valid.
+export function usesBackendMediaCredentials(src: string): boolean {
+  if (!src || typeof window === "undefined") {
+    return false;
+  }
+  try {
+    const sourceOrigin = new URL(src, window.location.origin).origin;
+    if (sourceOrigin === window.location.origin) {
+      return true;
+    }
+    const apiBase = env("NEXT_PUBLIC_API_URL");
+    if (!apiBase) {
+      return false;
+    }
+    return sourceOrigin === new URL(apiBase, window.location.origin).origin;
+  } catch {
+    return false;
+  }
+}
+
 export function mediaSrc(path: string): string {
   // Leave absolute URLs (such as external avatars) alone.
   if (/^https?:\/\//i.test(path)) {

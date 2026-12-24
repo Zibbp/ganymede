@@ -79,6 +79,14 @@ export function AuthenticationForm({ type }: Props) {
         await authLogin(username, password)
         resetServerCache()
         await fetchUser()
+        const authState = useAuthStore.getState()
+        if (!authState.isLoggedIn) {
+          showNotification({
+            color: 'red',
+            message: authState.error ?? t('errorLoggingInNotification'),
+          })
+          return
+        }
         showNotification({
           message: t('loggedInNotification')
         })

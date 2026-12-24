@@ -41,6 +41,9 @@ func resolveDeleteTargets(v *ent.Vod, env config.EnvConfig) (deleteTargets, erro
 	if err := utils.ValidatePathWithinRoots(videoDirectory, env.VideosDir); err != nil {
 		return targets, fmt.Errorf("refusing to delete directory outside videos directory: %w", err)
 	}
+	if err := validateNoSymlinkRedirect(videoDirectory, env.VideosDir); err != nil {
+		return targets, err
+	}
 	if !pathContainsFolderName(videoDirectory, v.FolderName) {
 		return targets, fmt.Errorf("video folder_name not found in path, cowardly refusing to delete: %s. Delete video without deleting files then manually delete directory", videoDirectory)
 	}
@@ -61,12 +64,18 @@ func resolveDeleteTargets(v *ent.Vod, env config.EnvConfig) (deleteTargets, erro
 		if err := utils.ValidatePathWithinRoots(path, env.TempDir); err != nil {
 			return targets, fmt.Errorf("refusing to delete temp file outside temp directory: %w", err)
 		}
+		if err := validateNoSymlinkRedirect(path, env.TempDir); err != nil {
+			return targets, err
+		}
 		targets.tempFiles = append(targets.tempFiles, path)
 	}
 
 	if v.TmpVideoHlsPath != "" {
 		if err := utils.ValidatePathWithinRoots(v.TmpVideoHlsPath, env.TempDir); err != nil {
 			return targets, fmt.Errorf("refusing to delete temp HLS directory outside temp directory: %w", err)
+		}
+		if err := validateNoSymlinkRedirect(v.TmpVideoHlsPath, env.TempDir); err != nil {
+			return targets, err
 		}
 		targets.tempHLSDirectory = v.TmpVideoHlsPath
 	}
@@ -82,4 +91,32 @@ func pathContainsFolderName(path, folderName string) bool {
 	}
 	cleanPath := filepath.Clean(path)
 	return cleanPath == cleanFolder || strings.HasSuffix(cleanPath, string(os.PathSeparator)+cleanFolder)
+}
+
+func validateNoSymlinkRedirect(path, root string) error {
+	absPath, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return fmt.Errorf("resolve delete target %q: %w", path, err)
+	}
+	absRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return fmt.Errorf("resolve delete root %q: %w", root, err)
+	}
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%w: refusing to delete path outside root: %s", utils.ErrInvalidPath, path)
+	}
+	resolvedRoot, err := utils.ResolvePathWithSymlinks(absRoot)
+	if err != nil {
+		return fmt.Errorf("%w: cannot resolve delete root %q: %v", utils.ErrInvalidPath, root, err)
+	}
+	resolvedPath, err := utils.ResolvePathWithSymlinks(absPath)
+	if err != nil {
+		return fmt.Errorf("%w: cannot resolve delete target %q: %v", utils.ErrInvalidPath, path, err)
+	}
+	expected := filepath.Join(resolvedRoot, rel)
+	if filepath.Clean(expected) != filepath.Clean(resolvedPath) {
+		return fmt.Errorf("%w: refusing to delete %q because symlinks redirect it to %q", utils.ErrInvalidPath, path, resolvedPath)
+	}
+	return nil
 }

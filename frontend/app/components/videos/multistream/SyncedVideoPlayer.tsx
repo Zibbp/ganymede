@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import classes from "./SyncedVideoPlayer.module.css"
 import { env, envBool } from "@/app/lib/runtimeEnv";
+import { usesBackendMediaCredentials } from "@/app/util/util";
 import { useLocale } from 'next-intl';
 import { useMounted } from "@/app/hooks/useMounted";
 
@@ -86,7 +87,7 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
   const mediaProps = {
     ref: videoEl,
     src,
-    crossOrigin: (requiresMediaCredentials
+    crossOrigin: (requiresMediaCredentials && usesBackendMediaCredentials(src)
       ? "use-credentials"
       : "anonymous") as "use-credentials" | "anonymous",
     onCanPlay: () => setCanPlay(true),

@@ -15,7 +15,7 @@ import dayjs from 'dayjs';
 import { useLocale, useTranslations } from 'next-intl';
 import { ActionIcon, FloatingWindow } from '@mantine/core';
 import { IconPin, IconPinnedOff } from '@tabler/icons-react';
-import { mediaSrc } from '@/app/util/util';
+import { mediaSrc, usesBackendMediaCredentials } from '@/app/util/util';
 import { extractVideoNoteTimestamps } from '@/app/util/videoNotes';
 import { PlaybackStatus, useFetchPlaybackForVideo, useSetPlaybackProgressForVideo, useStartPlaybackForVideo, useUpdatePlaybackProgressForVideo } from '@/app/hooks/usePlayback';
 import { useAxiosPrivate } from '@/app/hooks/useAxios';
@@ -411,7 +411,7 @@ const VideoPlayer = ({ video, ref }: Params) => {
   const mediaProps = {
     ref: player,
     src: videoSrc,
-    crossOrigin: (requiresMediaCredentials
+    crossOrigin: (requiresMediaCredentials && usesBackendMediaCredentials(videoSrc)
       ? "use-credentials"
       : "anonymous") as "use-credentials" | "anonymous",
     playsInline: true,

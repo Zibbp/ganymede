@@ -360,84 +360,36 @@ func checkVodPathConflicts(ctx context.Context, client *ent.Client, vodID uuid.U
 		return err
 	}
 	root = filepath.Clean(root)
-	prefix := root + string(filepath.Separator)
-	conflicts, err := client.Vod.Query().Where(
-		vod.IDNEQ(vodID),
-		vod.Or(
-			vod.ThumbnailPathHasPrefix(prefix),
-			vod.WebThumbnailPathHasPrefix(prefix),
-			vod.VideoPathHasPrefix(prefix),
-			vod.VideoHlsPathHasPrefix(prefix),
-			vod.ChatPathHasPrefix(prefix),
-			vod.LiveChatPathHasPrefix(prefix),
-			vod.LiveChatConvertPathHasPrefix(prefix),
-			vod.ChatVideoPathHasPrefix(prefix),
-			vod.InfoPathHasPrefix(prefix),
-			vod.CaptionPathHasPrefix(prefix),
-		),
-	).Exist(ctx)
+	resolvedRoot, err := utils.ResolvePathWithSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("%w: cannot resolve archive directory %q: %v", utils.ErrInvalidPath, root, err)
+	}
+
+	rows, err := client.Vod.Query().
+		Where(
+			vod.IDNEQ(vodID),
+			vod.Or(vod.VideoPathNEQ(""), vod.VideoHlsPathNEQ("")),
+		).
+		Select(vod.FieldID, vod.FieldVideoPath, vod.FieldVideoHlsPath).
+		All(ctx)
 	if err != nil {
 		return fmt.Errorf("check path conflicts: %w", err)
 	}
-	if conflicts {
-		return fmt.Errorf("%w: archive directory %q is already used by another VOD", utils.ErrInvalidPath, root)
-	}
-
-	// Also reject a new archive directory nested inside an existing VOD's
-	// archive, which could otherwise be deleted or overwritten with the parent.
-	env := config.GetEnvConfig()
-	absVideos, err := filepath.Abs(filepath.Clean(env.VideosDir))
-	if err != nil {
-		return fmt.Errorf("resolve videos directory: %w", err)
-	}
-	var ancestorPrefixes []string
-	for ancestor := filepath.Dir(root); ; {
-		absAncestor, err := filepath.Abs(filepath.Clean(ancestor))
-		if err != nil {
-			break
+	for _, row := range rows {
+		otherRoot, rootErr := (vods_utility.VodPathSet{
+			VideoPath:    row.VideoPath,
+			VideoHLSPath: row.VideoHlsPath,
+		}).ArchiveRoot()
+		if rootErr != nil {
+			continue
 		}
-		rel, err := filepath.Rel(absVideos, absAncestor)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			break
+		otherRoot = filepath.Clean(otherRoot)
+		otherResolved, resolveErr := utils.ResolvePathWithSymlinks(otherRoot)
+		if resolveErr != nil {
+			otherResolved = otherRoot
 		}
-		depth := 0
-		for _, component := range strings.Split(rel, string(filepath.Separator)) {
-			if component != "" && component != "." {
-				depth++
-			}
-		}
-		if depth >= 2 {
-			ancestorPrefixes = append(ancestorPrefixes, absAncestor+string(filepath.Separator))
-		}
-		parent := filepath.Dir(ancestor)
-		if parent == ancestor {
-			break
-		}
-		ancestor = parent
-	}
-	if len(ancestorPrefixes) > 0 {
-		preds := make([]predicate.Vod, 0, len(ancestorPrefixes)*2)
-		for _, ancestorPrefix := range ancestorPrefixes {
-			preds = append(preds, vod.VideoPathHasPrefix(ancestorPrefix), vod.VideoHlsPathHasPrefix(ancestorPrefix))
-		}
-		rows, err := client.Vod.Query().
-			Where(vod.IDNEQ(vodID), vod.Or(preds...)).
-			Select(vod.FieldVideoPath, vod.FieldVideoHlsPath).
-			All(ctx)
-		if err != nil {
-			return fmt.Errorf("check ancestor path conflicts: %w", err)
-		}
-		for _, row := range rows {
-			otherRoot, rootErr := (vods_utility.VodPathSet{
-				VideoPath:    row.VideoPath,
-				VideoHLSPath: row.VideoHlsPath,
-			}).ArchiveRoot()
-			if rootErr != nil {
-				continue
-			}
-			if pathsOverlap(root, filepath.Clean(otherRoot)) {
-				return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
-			}
+		if pathsOverlap(resolvedRoot, otherResolved) || pathsOverlap(root, otherRoot) {
+			return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
 		}
 	}
 	return nil
@@ -1319,8 +1271,20 @@ func appendTextContainsFold(s *entsql.Selector, column, search string) {
 		b.WriteString("CAST(")
 		b.WriteString(s.C(column))
 		b.WriteString(" AS TEXT) ILIKE ")
-		b.Arg("%" + search + "%")
+		b.Arg("%" + escapeLikeSearch(search) + "%")
 	}))
+}
+
+func escapeLikeSearch(search string) string {
+	var b strings.Builder
+	b.Grow(len(search))
+	for _, r := range search {
+		if r == '%' || r == '_' || r == '\\' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func vodTextContainsFold(column, search string) predicate.Vod {
