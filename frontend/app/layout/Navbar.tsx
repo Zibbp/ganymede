@@ -9,10 +9,11 @@ import cx from "clsx"
 import Image from 'next/image';
 import { authLogout, UserRole } from '../hooks/useAuthentication';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { setUserLocale } from '../services/locale';
 import { useTranslations } from 'next-intl';
-import { env } from 'next-runtime-env';
+import { env } from '@/app/lib/runtimeEnv';
 
 interface NavLink {
   link: string;
@@ -37,6 +38,7 @@ export function Navbar() {
   const computedColorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true });
 
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [drawerOpened, { toggle: toggleDrawer, close: closeDrawer }] = useDisclosure(false);
   const [adminLinksOpened, { toggle: toggleAdminLinks }] = useDisclosure(false);
@@ -54,7 +56,7 @@ export function Navbar() {
     },
     { link: '/playlists', label: t('links.playlists') },
     { link: '/queue', label: t('links.queue'), auth: true, role: UserRole.Editor },
-    { link: '/riverui//', label: t('links.tasks'), auth: true, role: UserRole.Editor },
+    { link: '/riverui/', label: t('links.tasks'), auth: true, role: UserRole.Admin },
     {
       link: '#',
       label: t('adminLinks.admin'),
@@ -80,7 +82,8 @@ export function Navbar() {
   const handleLogout = async () => {
     try {
       await authLogout(); // server-side logout to clear session and cookies
-      logout(); // clear store
+      logout(); // clear store and cached queries/mutations
+      queryClient.clear();
       router.push("/");
     } catch (error) {
       console.error(t('errorLoggingOut'), error);

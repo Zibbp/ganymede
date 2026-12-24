@@ -161,7 +161,7 @@ const AdminNotificationsPage = () => {
 
       if (!values.url.trim()) {
         errors.url = t("validation.urlRequired");
-      } else {
+      } else if (values.url !== "********") {
         try {
           const url = new URL(values.url);
           if (!["http:", "https:"].includes(url.protocol)) {

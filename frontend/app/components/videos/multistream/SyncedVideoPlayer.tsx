@@ -5,7 +5,7 @@ import { I18nProvider } from '@videojs/react/i18n';
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import classes from "./SyncedVideoPlayer.module.css"
-import { env } from "next-runtime-env";
+import { env } from "@/app/lib/runtimeEnv";
 import { useLocale } from 'next-intl';
 import { useMounted } from "@/app/hooks/useMounted";
 

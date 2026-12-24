@@ -1,7 +1,8 @@
 import axios from "axios";
-import { env } from "next-runtime-env";
+import { env } from "@/app/lib/runtimeEnv";
 import { useRouter } from "next/navigation";
 import useAuthStore from "../store/useAuthStore";
+import { getQueryClient } from "@/app/get-query-client";
 import { showNotification } from "@mantine/notifications";
 
 export interface ApiResponse<T> {
@@ -35,35 +36,23 @@ export const useAxiosPrivate = () => {
     },
     async (err) => {
       const prevRequest = err?.config;
-      console.log(err);
-      if (err.response.status === 401 && !prevRequest?.sent) {
+      const status = err?.response?.status;
+      if (status === 401 && !prevRequest?.sent) {
         console.debug("401 detected in private request");
-        // clear auth store
+        // clear auth state and any cached privileged server data
         logout();
+        getQueryClient().clear();
 
         router.push("/login");
-        prevRequest.sent = true;
-        // try {
-        //   if (useUserStore.getState().oauth == true) {
-        //     await refreshOAuthAccessToken();
-        //   } else {
-        //     await refreshAccessToken();
-        //   }
-
-        //   console.debug("New access token received - retrying request");
-        //   prevRequest.headers["Content-Type"] = "application/json";
-        //   delete prevRequest.headers;
-        //   return axiosInstance.request(prevRequest);
-        // } catch (err) {
-        //   console.error(
-        //     "Failed to refresh access token - redirecting to login"
-        //   );
-        // }
+        if (prevRequest) prevRequest.sent = true;
       }
       showNotification({
         color: "red",
         title: "Request error",
-        message: err.response.data.message,
+        message:
+          err?.response?.data?.message ||
+          err?.message ||
+          "Request failed",
       });
       return Promise.reject(err);
     }

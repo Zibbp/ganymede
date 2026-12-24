@@ -10,7 +10,7 @@ import classes from "./Player.module.css"
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMounted } from '@/app/hooks/useMounted';
-import { env } from 'next-runtime-env';
+import { env } from '@/app/lib/runtimeEnv';
 import dayjs from 'dayjs';
 import { useLocale, useTranslations } from 'next-intl';
 import { ActionIcon, FloatingWindow } from '@mantine/core';

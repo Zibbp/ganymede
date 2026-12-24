@@ -39,7 +39,7 @@ const AdminSettingsPage = () => {
     initialValues: {
       live_check_interval_seconds: data?.live_check_interval_seconds || 300,
       video_check_interval_minutes: data?.video_check_interval_minutes || 180,
-      registration_enabled: data?.registration_enabled ?? true,
+      registration_enabled: data?.registration_enabled ?? false,
       parameters: {
         twitch_token: data?.parameters.twitch_token || "",
         video_convert: data?.parameters.video_convert || "",

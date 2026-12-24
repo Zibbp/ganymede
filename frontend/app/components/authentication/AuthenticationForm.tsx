@@ -15,9 +15,10 @@ import {
 } from '@mantine/core';
 import { z } from 'zod';
 import { authLogin, authRegister } from '@/app/hooks/useAuthentication';
+import { getQueryClient } from '@/app/get-query-client';
 import { useRouter } from 'next/navigation';
 import useAuthStore from '@/app/store/useAuthStore';
-import { env } from 'next-runtime-env';
+import { env } from '@/app/lib/runtimeEnv';
 import { showNotification } from '@mantine/notifications';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -76,6 +77,7 @@ export function AuthenticationForm({ type }: Props) {
       try {
         setLoading(true)
         await authLogin(username, password)
+        getQueryClient().clear()
         await fetchUser()
         showNotification({
           message: t('loggedInNotification')

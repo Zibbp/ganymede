@@ -33,12 +33,19 @@ type Props = {
 // External images render as click-to-open links instead.
 const isExternalImageSrc = (src?: string): boolean => {
   if (!src) return false;
-  const trimmed = src.trim().toLowerCase();
-  return (
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("//")
-  );
+  try {
+    const base =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "http://localhost";
+    const resolved = new URL(src.trim(), base);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+      return true;
+    }
+    return resolved.origin !== base;
+  } catch {
+    return true;
+  }
 };
 
 const VideoNotes = ({ video, playerRef, draft, onDraftChange, docked = false, onEdit, onClose }: Props) => {

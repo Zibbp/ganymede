@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { env } from "next-runtime-env";
+import { env } from "@/app/lib/runtimeEnv";
 
 export function escapeURL(str: string): string {
   return str.replace(/#/g, "%23");
