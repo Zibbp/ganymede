@@ -49,6 +49,7 @@ var (
 	TaskArchiveWatchdog             = "archive_watchdog"
 	TaskCheckChannelsForLivestreams = "check_channels_for_livestreams"
 	TaskCheckChannelsForNewVideos   = "check_channels_for_new_videos"
+	TaskCheckChannelForNewVideos    = "check_channel_for_new_videos"
 	TaskCheckChannelsForNewClips    = "check_channels_for_new_clips"
 	TaskPruneVideos                 = "prune_videos"
 	TaskImportVideos                = "import_videos"

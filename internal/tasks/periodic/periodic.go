@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/rs/zerolog/log"
 	entChannel "github.com/zibbp/ganymede/ent/channel"
+	entLive "github.com/zibbp/ganymede/ent/live"
 	entPlaylist "github.com/zibbp/ganymede/ent/playlist"
 	entPlaylistGroup "github.com/zibbp/ganymede/ent/playlistrulegroup"
 	entTwitchCategory "github.com/zibbp/ganymede/ent/twitchcategory"
@@ -96,13 +98,74 @@ func (w CheckChannelsForNewVideosWorker) Work(ctx context.Context, job *river.Jo
 	logger := log.With().Str("task", job.Kind).Str("job_id", fmt.Sprintf("%d", job.ID)).Logger()
 	logger.Info().Msg("starting task")
 
+	store, err := tasks.StoreFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	enqueuer, err := tasks.EnqueuerFromContext(ctx)
+	if err != nil {
+		return err
+	}
+
+	liveIDs, err := store.Client.Live.Query().
+		Where(entLive.WatchVod(true), entLive.HasChannelWith(entChannel.PlatformEQ(utils.PlatformTwitch))).
+		IDs(ctx)
+	if err != nil {
+		return fmt.Errorf("get watched channels for video checks: %w", err)
+	}
+
+	logger.Info().Int("channels", len(liveIDs)).Msg("queueing watched channel video checks")
+	for _, liveID := range liveIDs {
+		if _, err := enqueuer.Insert(ctx, CheckChannelForNewVideosArgs{LiveID: liveID}, nil); err != nil {
+			return fmt.Errorf("queue video check for watched channel %s: %w", liveID, err)
+		}
+	}
+
+	logger.Info().Msg("task completed")
+
+	return nil
+}
+
+type CheckChannelForNewVideosArgs struct {
+	LiveID uuid.UUID `json:"live_id" river:"unique"`
+}
+
+func (CheckChannelForNewVideosArgs) Kind() string { return tasks.TaskCheckChannelForNewVideos }
+
+func (w CheckChannelForNewVideosArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		MaxAttempts: 5,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable,
+				rivertype.JobStatePending,
+				rivertype.JobStateRunning,
+				rivertype.JobStateRetryable,
+				rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+func (w *CheckChannelForNewVideosWorker) Timeout(job *river.Job[CheckChannelForNewVideosArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
+type CheckChannelForNewVideosWorker struct {
+	river.WorkerDefaults[CheckChannelForNewVideosArgs]
+}
+
+func (w CheckChannelForNewVideosWorker) Work(ctx context.Context, job *river.Job[CheckChannelForNewVideosArgs]) error {
+	logger := log.With().Str("task", job.Kind).Str("job_id", fmt.Sprintf("%d", job.ID)).Str("live_id", job.Args.LiveID.String()).Logger()
+	logger.Info().Msg("starting task")
+
 	liveService, err := liveServiceFromContext(ctx)
 	if err != nil {
 		return err
 	}
 
-	err = liveService.CheckVodWatchedChannels(ctx, logger)
-	if err != nil {
+	if err := liveService.CheckVodWatchedChannel(ctx, logger, job.Args.LiveID); err != nil {
 		return err
 	}
 
