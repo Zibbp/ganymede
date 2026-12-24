@@ -370,7 +370,7 @@ func TestApiKeyHTTP(t *testing.T) {
 		// Update: rename + swap scopes for vod:read (drops queue
 		// access). If the cache held a stale entry with the old
 		// scopes, the next /queue hit would still pass.
-		updated := e.PUT("/admin/api-keys/"+id).
+		updated := e.PUT("/admin/api-keys/" + id).
 			WithJSON(internalHttp.UpdateApiKeyRequest{
 				Name:   "update-target-http-renamed",
 				Scopes: []string{"vod:read"},
@@ -396,7 +396,7 @@ func TestApiKeyHTTP(t *testing.T) {
 			Expect().Status(http.StatusCreated).JSON().Object()
 		id := obj.Path("$.data.api_key.id").String().Raw()
 
-		e.PUT("/admin/api-keys/"+id).
+		e.PUT("/admin/api-keys/" + id).
 			WithJSON(internalHttp.UpdateApiKeyRequest{
 				Name:   "update-bad-scope-http",
 				Scopes: []string{"bogus:read"},
@@ -439,7 +439,7 @@ func TestApiKeyHTTP(t *testing.T) {
 
 		e.DELETE("/admin/api-keys/" + id).Expect().Status(http.StatusOK)
 
-		e.PUT("/admin/api-keys/"+id).
+		e.PUT("/admin/api-keys/" + id).
 			WithJSON(internalHttp.UpdateApiKeyRequest{
 				Name:   "update-revoked-http",
 				Scopes: []string{"vod:read"},

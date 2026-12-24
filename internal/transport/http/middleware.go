@@ -2,6 +2,8 @@ package http
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -24,6 +26,18 @@ const authMethodLocal = "local"
 
 // extractBearerToken returns the bearer token from the Authorization
 // header, or "" if no Bearer-prefixed value is present.
+func apiKeyScopesEqual(a, b utils.ApiKeyScopes) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func extractBearerToken(c echo.Context) string {
 	auth := c.Request().Header.Get("Authorization")
 	if auth == "" {
@@ -58,8 +72,16 @@ func AuthAPIKeyOrSessionMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		cfg := config.Get()
 
 		if token != "" && cfg != nil && cfg.ApiKeysEnabled && apiKeyService != nil {
+			ip := clientRateLimitKey(c)
+			if apiKeyFailureLimiter.isBlocked(ip) {
+				return ErrorResponse(c, http.StatusTooManyRequests, "too many authentication requests, try again shortly")
+			}
 			id, scopes, err := authenticateAPIKey(c.Request().Context(), token)
 			if err != nil {
+				if errors.Is(err, api_key.ErrTooManyRequests) {
+					return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
+				}
+				apiKeyFailureLimiter.record(ip)
 				return ErrorInvalidAccessTokenResponse(c)
 			}
 			c.Set("auth_method", authMethodAPIKey)
@@ -84,8 +106,19 @@ func AuthAPIKeyOrSessionMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 // lookup + bcrypt verify. To prevent prefix enumeration via response
 // timing it always pays a bcrypt cost, even when the prefix is unknown.
 func authenticateAPIKey(ctx context.Context, token string) (uuid.UUID, utils.ApiKeyScopes, error) {
-	// Fast path: cached positive verification.
-	if id, scopes, hit := apiKeyService.Cache.Get(token); hit {
+	// Fast path: cached positive verification still re-checks activation and
+	// scopes in the database, so revocation/update works across replicas and
+	// cannot be undone by a stale in-flight cache write.
+	if id, cachedScopes, hit := apiKeyService.Cache.Get(token); hit {
+		row, err := apiKeyService.GetActiveByID(ctx, id)
+		if err != nil {
+			apiKeyService.Cache.InvalidateByID(id)
+			return uuid.Nil, nil, err
+		}
+		scopes := utils.ApiKeyScopesFromStrings(row.Scopes)
+		if !apiKeyScopesEqual(scopes, cachedScopes) {
+			apiKeyService.Cache.Set(token, id, scopes)
+		}
 		touchAsync(id)
 		return id, scopes, nil
 	}

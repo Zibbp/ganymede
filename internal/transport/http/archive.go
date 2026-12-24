@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
@@ -205,6 +206,14 @@ func (h *Handler) ConvertTwitchChat(c echo.Context) error {
 	if err := c.Bind(body); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	if body.LiveChatPath == "" || body.VideoID == "" || body.ChannelName == "" ||
+		body.VideoExternalID == "" || body.FirstMessageEpoch == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "live_chat_path, video_id, channel_name, video_external_id, and first_message_epoch are required")
+	}
+	videoID, err := uuid.Parse(body.VideoID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid video_id")
+	}
 
 	epoch, err := strconv.Atoi(body.FirstMessageEpoch)
 	if err != nil {
@@ -217,7 +226,10 @@ func (h *Handler) ConvertTwitchChat(c echo.Context) error {
 	t := time.Unix(seconds, nanoseconds)
 
 	envConfig := config.GetEnvConfig()
-	outPath := fmt.Sprintf("%s/%s-chat-convert.json", envConfig.TempDir, body.VideoID)
+	if err := utils.ValidatePathWithinRoots(body.LiveChatPath, envConfig.VideosDir, envConfig.TempDir); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("invalid live_chat_path: %v", err))
+	}
+	outPath := filepath.Join(envConfig.TempDir, videoID.String()+"-chat-convert.json")
 
 	err = utils.ConvertTwitchLiveChatToTDLChat(body.LiveChatPath, outPath, body.ChannelName, body.VideoID, body.VideoExternalID, body.ChannelID, t, body.PreviousVideoID, 0)
 	if err != nil {

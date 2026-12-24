@@ -17,6 +17,9 @@ import (
 	"github.com/zibbp/ganymede/internal/utils"
 )
 
+// ErrVodLocked is returned when a locked VOD is deleted through the API.
+var ErrVodLocked = errors.New("vod is locked")
+
 // DeleteVod deletes a VOD and its associated files from the database and filesystem.
 // This is in a separate package to avoid circular dependencies with the vod service.
 func DeleteVod(ctx context.Context, store *database.Database, vodID uuid.UUID, deleteFiles bool) error {
@@ -30,6 +33,22 @@ func DeleteVod(ctx context.Context, store *database.Database, vodID uuid.UUID, d
 		}
 		return fmt.Errorf("error deleting vod: %v", err)
 	}
+	if v.Locked {
+		return ErrVodLocked
+	}
+
+	// Validate every filesystem target before mutating database state.
+	var targets deleteTargets
+	var deleteEnv config.EnvConfig
+	if deleteFiles {
+		deleteEnv = config.GetEnvConfig()
+		targets, err = resolveDeleteTargets(v, deleteEnv)
+		if err != nil {
+			log.Warn().Err(err).Str("video_id", v.ID.String()).Msg("refusing to delete video files")
+			return err
+		}
+	}
+
 	if v.Edges.Queue != nil {
 		err = store.Client.Queue.DeleteOneID(v.Edges.Queue.ID).Exec(ctx)
 		if err != nil {
@@ -52,14 +71,6 @@ func DeleteVod(ctx context.Context, store *database.Database, vodID uuid.UUID, d
 	// delete files
 	if deleteFiles {
 		log.Info().Msgf("deleting files for vod %s", v.ID)
-
-		env := config.GetEnvConfig()
-		targets, err := resolveDeleteTargets(v, env)
-		if err != nil {
-			log.Warn().Err(err).Str("video_id", v.ID.String()).Msg("refusing to delete video files")
-			return err
-		}
-
 		log.Info().Msgf("deleting directory %s", targets.videoDirectory)
 
 		if err := utils.DeleteDirectory(targets.videoDirectory); err != nil {

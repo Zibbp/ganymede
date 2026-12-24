@@ -142,6 +142,9 @@ func (s *Service) ReadLogFile(c echo.Context, qID uuid.UUID, logType string) ([]
 	if err != nil {
 		return nil, err
 	}
+	if q.Edges.Vod == nil {
+		return nil, fmt.Errorf("queue %s has no associated vod", qID)
+	}
 	path := fmt.Sprintf("%s/%s-%s.log", env.LogsDir, q.Edges.Vod.ID, logType)
 	return readLogTail(path)
 }

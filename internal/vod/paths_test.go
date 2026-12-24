@@ -33,9 +33,37 @@ func TestValidateVodPathsRejectsUntrustedPaths(t *testing.T) {
 
 	t.Run("optional fields may be empty", func(t *testing.T) {
 		require.NoError(t, validateVodPaths(Vod{
-			VideoPath:        filepath.Join(videosDir, "video.mp4"),
-			WebThumbnailPath: filepath.Join(videosDir, "web.jpg"),
+			VideoPath:        filepath.Join(videosDir, "channel", "folder", "video.mp4"),
+			WebThumbnailPath: filepath.Join(videosDir, "channel", "folder", "web.jpg"),
 		}))
+	})
+
+	t.Run("paths must share the VOD archive directory", func(t *testing.T) {
+		err := validateVodPaths(Vod{
+			VideoPath:        filepath.Join(videosDir, "channel", "folder", "video.mp4"),
+			WebThumbnailPath: filepath.Join(videosDir, "channel", "other", "web.jpg"),
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, utils.ErrInvalidPath)
+	})
+
+	t.Run("archive directory cannot be a shared parent directory", func(t *testing.T) {
+		err := validateVodPaths(Vod{
+			VideoPath:        filepath.Join(videosDir, "shared.mp4"),
+			WebThumbnailPath: filepath.Join(videosDir, "shared.jpg"),
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, utils.ErrInvalidPath)
+	})
+
+	t.Run("folder name must be present in archive directory", func(t *testing.T) {
+		err := validateVodPaths(Vod{
+			FolderName:       "expected-folder",
+			VideoPath:        filepath.Join(videosDir, "channel", "other", "video.mp4"),
+			WebThumbnailPath: filepath.Join(videosDir, "channel", "other", "web.jpg"),
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, utils.ErrInvalidPath)
 	})
 
 	invalidCases := []struct {
@@ -46,36 +74,36 @@ func TestValidateVodPathsRejectsUntrustedPaths(t *testing.T) {
 			name: "url video path",
 			v: Vod{
 				VideoPath:        "http://127.0.0.1:8080/snapshot.png",
-				WebThumbnailPath: filepath.Join(videosDir, "web.jpg"),
+				WebThumbnailPath: filepath.Join(videosDir, "channel", "folder", "web.jpg"),
 			},
 		},
 		{
 			name: "video path outside videos dir",
 			v: Vod{
-				VideoPath:        filepath.Join(outsideDir, "video.mp4"),
-				WebThumbnailPath: filepath.Join(videosDir, "web.jpg"),
+				VideoPath:        filepath.Join(outsideDir, "channel", "folder", "video.mp4"),
+				WebThumbnailPath: filepath.Join(videosDir, "channel", "folder", "web.jpg"),
 			},
 		},
 		{
 			name: "thumbnail path outside videos dir",
 			v: Vod{
-				VideoPath:        filepath.Join(videosDir, "video.mp4"),
-				WebThumbnailPath: filepath.Join(outsideDir, "web.jpg"),
+				VideoPath:        filepath.Join(videosDir, "channel", "folder", "video.mp4"),
+				WebThumbnailPath: filepath.Join(outsideDir, "channel", "folder", "web.jpg"),
 			},
 		},
 		{
 			name: "traversal video path",
 			v: Vod{
-				VideoPath:        filepath.Join(videosDir, "..", "outside", "video.mp4"),
-				WebThumbnailPath: filepath.Join(videosDir, "web.jpg"),
+				VideoPath:        filepath.Join(videosDir, "..", "outside", "channel", "folder", "video.mp4"),
+				WebThumbnailPath: filepath.Join(videosDir, "channel", "folder", "web.jpg"),
 			},
 		},
 		{
 			name: "temp path outside temp dir",
 			v: Vod{
-				VideoPath:            filepath.Join(videosDir, "video.mp4"),
-				WebThumbnailPath:     filepath.Join(videosDir, "web.jpg"),
-				TmpVideoDownloadPath: filepath.Join(videosDir, "download.mp4"),
+				VideoPath:            filepath.Join(videosDir, "channel", "folder", "video.mp4"),
+				WebThumbnailPath:     filepath.Join(videosDir, "channel", "folder", "web.jpg"),
+				TmpVideoDownloadPath: filepath.Join(videosDir, "channel", "folder", "download.mp4"),
 			},
 		},
 	}

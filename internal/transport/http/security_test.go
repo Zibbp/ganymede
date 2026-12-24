@@ -92,7 +92,7 @@ func TestVodAndChannelPathValidationHTTP(t *testing.T) {
 			Duration:         10,
 			Views:            1,
 			Status:           utils.ArchiveCompleted,
-			WebThumbnailPath: filepath.Join(videosDir, "security_test_channel", extID+"-web.jpg"),
+			WebThumbnailPath: filepath.Join(videosDir, "security_test_channel", extID, extID+"-web.jpg"),
 			VideoPath:        videoPath,
 			StreamedAt:       time.Now().Format(time.RFC3339),
 		}
@@ -115,7 +115,7 @@ func TestVodAndChannelPathValidationHTTP(t *testing.T) {
 	})
 
 	t.Run("valid vod paths accepted and invalid update rejected", func(t *testing.T) {
-		req := makeVodRequest("valid-vod", filepath.Join(videosDir, "security_test_channel", "valid-vod.mp4"))
+		req := makeVodRequest("valid-vod", filepath.Join(videosDir, "security_test_channel", "valid-vod", "valid-vod.mp4"))
 		created := e.POST("/vod").
 			WithJSON(req).
 			Expect().
@@ -129,6 +129,24 @@ func TestVodAndChannelPathValidationHTTP(t *testing.T) {
 		badUpdate.VideoPath = "http://127.0.0.1:8080/snapshot.png"
 		e.PUT("/vod/" + vodID).
 			WithJSON(badUpdate).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		// Paths may not be reparented to a different archive directory.
+		movedUpdate := req
+		movedUpdate.ExtID = "valid-vod-updated"
+		movedUpdate.VideoPath = filepath.Join(videosDir, "security_test_channel", "moved", "valid-vod.mp4")
+		movedUpdate.WebThumbnailPath = filepath.Join(videosDir, "security_test_channel", "moved", "valid-vod-web.jpg")
+		e.PUT("/vod/" + vodID).
+			WithJSON(movedUpdate).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		// Another VOD cannot claim an archive directory nested under this one.
+		nested := makeVodRequest("nested-vod", filepath.Join(videosDir, "security_test_channel", "valid-vod", "nested", "nested-vod.mp4"))
+		nested.WebThumbnailPath = filepath.Join(videosDir, "security_test_channel", "valid-vod", "nested", "nested-vod-web.jpg")
+		e.POST("/vod").
+			WithJSON(nested).
 			Expect().
 			Status(http.StatusBadRequest)
 	})

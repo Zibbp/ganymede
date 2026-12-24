@@ -42,11 +42,18 @@ type Channel struct {
 // ErrInvalidRetentionDays indicates an invalid channel retention setting.
 var ErrInvalidRetentionDays = errors.New("invalid retention_days")
 
-// ValidateRetention rejects negative retention periods and requires at least
-// one day when retention is enabled.
+// MaxRetentionDays bounds retention periods so the day-to-duration
+// multiplication used during pruning cannot overflow.
+const MaxRetentionDays int64 = 36500
+
+// ValidateRetention rejects negative retention periods, requires at least
+// one day when retention is enabled, and rejects absurdly large periods.
 func ValidateRetention(retention bool, days int64) error {
 	if days < 0 {
 		return fmt.Errorf("%w: must not be negative", ErrInvalidRetentionDays)
+	}
+	if days > MaxRetentionDays {
+		return fmt.Errorf("%w: must not exceed %d", ErrInvalidRetentionDays, MaxRetentionDays)
 	}
 	if retention && days < 1 {
 		return fmt.Errorf("%w: must be at least 1 when retention is enabled", ErrInvalidRetentionDays)
@@ -59,7 +66,7 @@ func (s *Service) CreateChannel(channelDto Channel) (*ent.Channel, error) {
 		return nil, err
 	}
 
-	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).Save(context.Background())
+	cha, err := s.Store.Client.Channel.Create().SetExtID(channelDto.ExtID).SetName(channelDto.Name).SetDisplayName(channelDto.DisplayName).SetImagePath(channelDto.ImagePath).SetRetention(channelDto.Retention).SetRetentionDays(channelDto.RetentionDays).Save(context.Background())
 	if err != nil {
 		if _, ok := err.(*ent.ConstraintError); ok {
 			return nil, fmt.Errorf("channel already exists: %v", err)
@@ -230,7 +237,7 @@ func (s *Service) UpdateChannelImage(ctx context.Context, channelID uuid.UUID, c
 	})
 	if chErr != nil {
 		log.Warn().Err(chErr).Msg("error resolving channel folder template, falling back to channel login name")
-		channelFolderName = twitchChannel.Login
+		channelFolderName = utils.SanitizeFileName(twitchChannel.Login)
 	}
 
 	// Download channel profile image

@@ -165,8 +165,16 @@ func gqlRequest(body string) ([]byte, error) {
 
 // GQLGetVideo returns the GraphQL version of the video. This often contains data not available in the public API.
 func GQLGetVideo(id string) (GQLVideo, error) {
-	body := fmt.Sprintf(`{"query": "query{video(id:%s){broadcastType,resourceRestriction{id,type},game{id,name},title,createdAt}}"}`, id)
-	respBytes, err := gqlRequest(body)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"query": "query($id: ID!){video(id:$id){broadcastType,resourceRestriction{id,type},game{id,name},title,createdAt}}",
+		"variables": map[string]any{
+			"id": id,
+		},
+	})
+	if err != nil {
+		return GQLVideo{}, fmt.Errorf("marshal video request: %w", err)
+	}
+	respBytes, err := gqlRequest(string(bodyBytes))
 	if err != nil {
 		return GQLVideo{}, fmt.Errorf("error getting video: %w", err)
 	}
@@ -181,8 +189,23 @@ func GQLGetVideo(id string) (GQLVideo, error) {
 }
 
 func GQLGetMutedSegments(id string) ([]GQLMutedSegment, error) {
-	body := fmt.Sprintf(`{"operationName":"VideoPlayer_MutedSegmentsAlertOverlay","variables":{"vodID":"%s","includePrivate":false},"extensions":{"persistedQuery":{"version":1,"sha256Hash":"c36e7400657815f4704e6063d265dff766ed8fc1590361c6d71e4368805e0b49"}}}`, id)
-	respBytes, err := gqlRequest(body)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"operationName": "VideoPlayer_MutedSegmentsAlertOverlay",
+		"variables": map[string]any{
+			"vodID":          id,
+			"includePrivate": false,
+		},
+		"extensions": map[string]any{
+			"persistedQuery": map[string]any{
+				"version":    1,
+				"sha256Hash": "c36e7400657815f4704e6063d265dff766ed8fc1590361c6d71e4368805e0b49",
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal muted segments request: %w", err)
+	}
+	respBytes, err := gqlRequest(string(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("error getting video muted segments: %w", err)
 	}
@@ -197,8 +220,23 @@ func GQLGetMutedSegments(id string) ([]GQLMutedSegment, error) {
 }
 
 func GQLGetChapters(id string) ([]GQLChapterEdge, error) {
-	body := fmt.Sprintf(`{"operationName":"VideoPlayer_ChapterSelectButtonVideo","variables":{"videoID":"%s","includePrivate":false},"extensions":{"persistedQuery":{"version":1,"sha256Hash":"8d2793384aac3773beab5e59bd5d6f585aedb923d292800119e03d40cd0f9b41"}}}`, id)
-	respBytes, err := gqlRequest(body)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"operationName": "VideoPlayer_ChapterSelectButtonVideo",
+		"variables": map[string]any{
+			"videoID":        id,
+			"includePrivate": false,
+		},
+		"extensions": map[string]any{
+			"persistedQuery": map[string]any{
+				"version":    1,
+				"sha256Hash": "8d2793384aac3773beab5e59bd5d6f585aedb923d292800119e03d40cd0f9b41",
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal chapters request: %w", err)
+	}
+	respBytes, err := gqlRequest(string(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("error getting video chapters: %w", err)
 	}

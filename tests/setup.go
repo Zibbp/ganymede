@@ -108,7 +108,7 @@ func setupEnvironment(t *testing.T, postgresHost string, postgresPort string) {
 
 	// Disable the storage check: test hosts may have little free space.
 	// Tests that need it opt back in.
-	assert.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), []byte(`{"archive":{"storage_check_enabled":false}}`), 0o644))
+	assert.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), []byte(`{"registration_enabled":true,"archive":{"storage_check_enabled":false}}`), 0o600))
 
 	logsDir, err := os.MkdirTemp(testsTmpDir, "ganymede-tests")
 	assert.NoError(t, err)
@@ -176,6 +176,8 @@ func setup(t *testing.T, startWorker bool) (*server.Application, error) {
 	// Set config to defaults
 	cfg := config.Get()
 	cfg.SetDefaults()
+	// Tests explicitly exercise registration.
+	cfg.RegistrationEnabled = true
 	if os.Getenv("TESTS_FULL_CHAT_RENDER") != "true" {
 		cfg.Parameters.ChatRender = testChatRenderArgs
 	}

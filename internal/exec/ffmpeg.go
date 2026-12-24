@@ -60,6 +60,7 @@ type mediaDurationProbe struct {
 func ProbeMediaDuration(ctx context.Context, path string) (MediaDuration, error) {
 	cmd := osExec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
+		"-protocol_whitelist", "file,pipe",
 		"-show_entries", "stream=codec_type,duration,start_time:format=duration",
 		"-of", "json",
 		path,
@@ -169,6 +170,7 @@ func probeMediaStreamStarts(ctx context.Context, path string) ([]mediaStreamStar
 		specifier := fmt.Sprintf("%s:%d", stream.CodecType[:1], ordinals[stream.CodecType])
 		ordinals[stream.CodecType]++
 		cmd := osExec.CommandContext(ctx, "ffprobe", "-v", "error",
+			"-protocol_whitelist", "file,pipe",
 			"-select_streams", strconv.FormatInt(stream.Index, 10),
 			"-read_intervals", "%+#1", "-show_entries", "packet=pts_time,dts_time",
 			"-of", "json", path)
@@ -313,7 +315,8 @@ type FFprobestream struct {
 // GetFfprobeVideoData runs ffprobe on the given video file and returns structured JSON data.
 func GetFfprobeVideoData(ctx context.Context, path string) (*FFprobeJsonData, error) {
 	cmd := osExec.CommandContext(ctx, "ffprobe",
-		"-v", "quiet", "-show_format", "-show_streams",
+		"-v", "quiet", "-protocol_whitelist", "file,pipe",
+		"-show_format", "-show_streams",
 		"-print_format", "json", path,
 	)
 	out, err := cmd.Output()

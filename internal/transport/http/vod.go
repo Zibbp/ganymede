@@ -25,6 +25,7 @@ import (
 	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/utils"
 	"github.com/zibbp/ganymede/internal/vod"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 type VodService interface {
@@ -59,8 +60,8 @@ type CreateVodRequest struct {
 	Platform         utils.VideoPlatform `json:"platform" validate:"required,oneof=twitch youtube"`
 	Type             utils.VodType       `json:"type" validate:"required,oneof=archive live highlight upload clip"`
 	Title            string              `json:"title" validate:"required,min=1"`
-	Duration         int                 `json:"duration" validate:"required"`
-	Views            int                 `json:"views" validate:"required"`
+	Duration         int                 `json:"duration" validate:"required,gte=1,lte=7776000"`
+	Views            int                 `json:"views" validate:"required,gte=0"`
 	Resolution       string              `json:"resolution"`
 	Status           utils.ArchiveStatus `json:"status" validate:"required,oneof=queued running finalizing completed failed"`
 	ThumbnailPath    string              `json:"thumbnail_path"`
@@ -328,6 +329,12 @@ func (h *Handler) DeleteVod(c echo.Context) error {
 	}
 	err = h.Service.VodService.DeleteVod(c.Request().Context(), vID, deleteFiles)
 	if err != nil {
+		if errors.Is(err, vods_utility.ErrVodLocked) {
+			return ErrorResponse(c, http.StatusConflict, err.Error())
+		}
+		if errors.Is(err, utils.ErrInvalidPath) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		if err.Error() == "vod not found" {
 			return ErrorResponse(c, http.StatusNotFound, err.Error())
 		}
@@ -429,11 +436,17 @@ func (h *Handler) SearchVods(c echo.Context) error {
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid limit: %w", err).Error())
 	}
+	if limit < 1 || limit > 200 {
+		return ErrorResponse(c, http.StatusBadRequest, "limit must be between 1 and 200")
+	}
 
 	qp.Limit = limit
 	offset, err := strconv.Atoi(c.QueryParam("offset"))
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid offset: %w", err).Error())
+	}
+	if offset < 0 {
+		return ErrorResponse(c, http.StatusBadRequest, "offset cannot be negative")
 	}
 
 	qp.Offset = offset
@@ -562,9 +575,15 @@ func (h *Handler) GetVodsPagination(c echo.Context) error {
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid limit: %w", err).Error())
 	}
+	if limit < 1 || limit > 200 {
+		return ErrorResponse(c, http.StatusBadRequest, "limit must be between 1 and 200")
+	}
 	offset, err := strconv.Atoi(c.QueryParam("offset"))
 	if err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, fmt.Errorf("invalid offset: %w", err).Error())
+	}
+	if offset < 0 {
+		return ErrorResponse(c, http.StatusBadRequest, "offset cannot be negative")
 	}
 
 	cID := c.QueryParam("channel_id")
@@ -710,8 +729,8 @@ func (h *Handler) GetVodChatCommentsFromChatter(c echo.Context) error {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 	chatterID := c.Param("chatter_id")
-	if chatterID == "" {
-		return ErrorResponse(c, http.StatusBadRequest, "chatter_id is required")
+	if chatterID == "" || len(chatterID) > 128 {
+		return ErrorResponse(c, http.StatusBadRequest, "chatter_id is required and must be 128 characters or fewer")
 	}
 
 	v, err := h.Service.VodService.GetVodChatCommentsFromChatter(c, vID, chatterID)
@@ -1015,8 +1034,7 @@ func (h *Handler) GetFFprobe(c echo.Context) error {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 
-	env := config.GetEnvConfig()
-	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 

@@ -60,6 +60,14 @@ type Handler struct {
 
 var sessionManager *scs.SessionManager
 
+// Media prefixes and login-gating flags are cached at handler construction so
+// session skipping does not re-read the environment on every static request.
+var (
+	tempMediaPrefix     string
+	videosMediaPrefix   string
+	requireLoginEnabled bool
+)
+
 // apiKeyService is the package-level ApiKeyService used by the auth
 // middleware. It is wired in NewHandler, mirroring the sessionManager
 // pattern above so middleware functions stay parameter-free and chain
@@ -69,6 +77,9 @@ var apiKeyService *api_key.Service
 func NewHandler(database *database.Database, authService AuthService, channelService ChannelService, vodService VodService, queueService QueueService, archiveService ArchiveService, adminService AdminService, userService UserService, liveService LiveService, playbackService PlaybackService, metricsService MetricsService, playlistService PlaylistService, taskService TaskService, chapterService ChapterService, categoryService CategoryService, blockedVideoService BlockedVideoService, notificationService NotificationService, apiKeySvc *api_key.Service, platformTwitch platform.Platform, riverUIServer *riverui.Handler) *Handler {
 	log.Debug().Msg("creating route handler")
 	envConfig := config.GetEnvConfig()
+	tempMediaPrefix = mediaRoutePrefix(envConfig.TempDir)
+	videosMediaPrefix = mediaRoutePrefix(envConfig.VideosDir)
+	requireLoginEnabled = envConfig.RequireLogin || envConfig.ForceLogin
 
 	// Stash the ApiKeyService at package scope so the auth middleware
 	// (which has the plain echo.MiddlewareFunc signature) can reach it
@@ -81,6 +92,9 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 	sessionManager.Lifetime = (24 * time.Hour) * 30
 	// Expire session if no activity for 7 days
 	sessionManager.IdleTimeout = (24 * time.Hour) * 7
+	sessionManager.Cookie.HttpOnly = true
+	sessionManager.Cookie.SameSite = http.SameSiteLaxMode
+	sessionManager.Cookie.Path = "/"
 
 	h := &Handler{
 		Server: echo.New(),
@@ -108,6 +122,14 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 		RiverUIServer:  riverUIServer,
 	}
 
+	// Request body limits and baseline browser security headers.
+	h.Server.Use(securityHeadersMiddleware)
+	h.Server.Use(middleware.BodyLimit("10M"))
+
+	// Wrap responses before the session middleware so HTTPS deployments use
+	// Secure, __Host-prefixed session cookies without breaking HTTP dev use.
+	h.Server.Use(cookieSecurityMiddleware)
+
 	// Enable gzip compression for API routes only.
 	//
 	// We use HasPrefix("/api/") rather than Contains("/api") because the
@@ -123,6 +145,21 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 		},
 	}))
 
+	allowedOrigins := parseCORSOrigins(envConfig.CORSAllowedOrigins)
+	h.Server.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+		AllowOriginFunc: func(origin string) (bool, error) {
+			if origin == "" {
+				return false, nil
+			}
+			_, ok := allowedOrigins[strings.ToLower(strings.TrimRight(origin, "/"))]
+			return ok, nil
+		},
+		AllowMethods:     []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete},
+		AllowHeaders:     []string{"Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With", "Range"},
+		ExposeHeaders:    []string{"Content-Length", "Content-Range"},
+		AllowCredentials: true,
+	}))
+
 	// Use sessions only where they are read; each load is a Postgres query.
 	h.Server.Use(session.LoadAndSaveWithConfig(session.Config{
 		SessionManager: sessionManager,
@@ -133,17 +170,10 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 	h.Server.Validator = &utils.CustomValidator{Validator: validator.New()}
 
 	h.Server.HideBanner = true
-
-	// If frontend is external then allow cors
-	// AllowOriginFunc reflects the request origin so credentials work (browsers
-	// reject Access-Control-Allow-Origin: * with credentials).
-	h.Server.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		AllowOriginFunc: func(origin string) (bool, error) {
-			return true, nil
-		},
-		AllowMethods:     []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete},
-		AllowCredentials: true,
-	}))
+	h.Server.Server.ReadHeaderTimeout = 10 * time.Second
+	h.Server.Server.ReadTimeout = 30 * time.Second
+	h.Server.Server.IdleTimeout = 120 * time.Second
+	h.Server.Server.MaxHeaderBytes = 1 << 20
 
 	// Enable request logging in debug
 	if envConfig.DEBUG {
@@ -170,11 +200,34 @@ func NewHandler(database *database.Database, authService AuthService, channelSer
 	return h
 }
 
+// parseCORSOrigins parses a comma-separated allowlist of browser origins.
+// Empty values mean cross-origin browser access is disabled (same-origin
+// requests continue to work normally).
+func parseCORSOrigins(raw string) map[string]struct{} {
+	origins := make(map[string]struct{})
+	for _, item := range strings.Split(raw, ",") {
+		origin := strings.ToLower(strings.TrimRight(strings.TrimSpace(item), "/"))
+		if origin != "" && (strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://")) {
+			origins[origin] = struct{}{}
+		}
+	}
+	return origins
+}
+
 // sessionSkipper skips the session store for routes that never read a session.
-// Session readers must live under /api/ or /riverui; scs panics on a skipped route.
+// Session readers must live under /api/, /riverui, or protected media; scs panics on a skipped route.
 func sessionSkipper(c echo.Context) bool {
 	p := c.Request().URL.Path
-	return !strings.HasPrefix(p, "/api/") && p != "/riverui" && !strings.HasPrefix(p, "/riverui/")
+	if strings.HasPrefix(p, "/api/") || p == "/riverui" || strings.HasPrefix(p, "/riverui/") {
+		return false
+	}
+	if tempMediaPrefix != "" && strings.HasPrefix(p, tempMediaPrefix+"/") {
+		return false
+	}
+	if requireLoginEnabled && videosMediaPrefix != "" && strings.HasPrefix(p, videosMediaPrefix+"/") {
+		return false
+	}
+	return true
 }
 
 func (h *Handler) mapRoutes() {
@@ -204,19 +257,18 @@ func (h *Handler) mapRoutes() {
 	// patterns and http.StripPrefix require the leading slash in every case.
 	videosPrefix := mediaRoutePrefix(env.VideosDir)
 	tempPrefix := mediaRoutePrefix(env.TempDir)
-	// Use one handler for both GET + HEAD
-	videosH := echo.WrapHandler(http.StripPrefix(videosPrefix, http.FileServer(http.Dir(env.VideosDir))))
-	tempH := echo.WrapHandler(http.StripPrefix(tempPrefix, http.FileServer(http.Dir(env.TempDir))))
+	videosH := h.ServeMedia(env.VideosDir, videosPrefix)
+	tempH := h.ServeMedia(env.TempDir, tempPrefix)
 
-	h.Server.GET(videosPrefix+"/*", videosH)
-	h.Server.HEAD(videosPrefix+"/*", videosH)
+	h.Server.GET(videosPrefix+"/*", videosH, optionalLoginMiddleware)
+	h.Server.HEAD(videosPrefix+"/*", videosH, optionalLoginMiddleware)
 
-	h.Server.GET(tempPrefix+"/*", tempH)
-	h.Server.HEAD(tempPrefix+"/*", tempH)
+	h.Server.GET(tempPrefix+"/*", tempH, AuthAPIKeyOrSessionMiddleware)
+	h.Server.HEAD(tempPrefix+"/*", tempH, AuthAPIKeyOrSessionMiddleware)
 
 	// RiverUI
-	h.Server.Any("/riverui/", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.EditorRole))
-	h.Server.Any("/riverui/*", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.EditorRole))
+	h.Server.Any("/riverui/", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.AdminRole))
+	h.Server.Any("/riverui/*", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.AdminRole))
 
 	// Swagger
 	h.Server.GET("/swagger/*", echoSwagger.WrapHandler)
@@ -238,20 +290,25 @@ func mediaRoutePrefix(dir string) string {
 func groupV1Routes(e *echo.Group, h *Handler) {
 
 	// Auth
+	loginLimiter := newRateLimiter(60, time.Minute)
+	registerLimiter := newRateLimiter(20, time.Minute)
+	changePasswordLimiter := newRateLimiter(30, time.Minute)
+	oauthLimiter := newRateLimiter(60, time.Minute)
+
 	authGroup := e.Group("/auth")
-	authGroup.POST("/register", h.Register)
-	authGroup.POST("/login", h.Login)
+	authGroup.POST("/register", h.Register, rateLimitMiddleware(registerLimiter))
+	authGroup.POST("/login", h.Login, rateLimitMiddleware(loginLimiter))
 	authGroup.POST("/logout", h.Logout, AuthGuardMiddleware)
 	authGroup.GET("/me", h.Me, AuthGuardMiddleware, AuthGetUserMiddleware)
-	authGroup.POST("/change-password", h.ChangePassword, AuthGuardMiddleware, AuthGetUserMiddleware)
-	authGroup.GET("/oauth/login", h.OAuthLogin)
-	authGroup.GET("/oauth/callback", h.OAuthCallback)
+	authGroup.POST("/change-password", h.ChangePassword, AuthGuardMiddleware, AuthGetUserMiddleware, rateLimitMiddleware(changePasswordLimiter))
+	authGroup.GET("/oauth/login", h.OAuthLogin, rateLimitMiddleware(oauthLimiter))
+	authGroup.GET("/oauth/callback", h.OAuthCallback, rateLimitMiddleware(oauthLimiter))
 
 	// Channel
 	//
 	// Write/admin endpoints accept either a session cookie or an API
 	// key. GETs stay public.
-	channelGroup := e.Group("/channel")
+	channelGroup := e.Group("/channel", optionalLoginMiddleware)
 	channelGroup.POST("", h.CreateChannel, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeChannelWrite))
 	channelGroup.GET("", h.GetChannels)
 	channelGroup.GET("/:id", h.GetChannel)
@@ -266,7 +323,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// either a session cookie or an API key — see issue #1070, where
 	// external scripts need to delete VODs after archiving them. Read
 	// endpoints stay unauthenticated as before.
-	vodGroup := e.Group("/vod")
+	vodGroup := e.Group("/vod", optionalLoginMiddleware)
 	vodGroup.POST("", h.CreateVod, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeVodWrite))
 	vodGroup.GET("", h.GetVods)
 	vodGroup.GET("/:id", h.GetVod)
@@ -299,7 +356,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// require read scope (matches ArchiverRole), writes require write
 	// scope (matches EditorRole), and POST/DELETE that previously
 	// required AdminRole now require admin scope.
-	queueGroup := e.Group("/queue")
+	queueGroup := e.Group("/queue", optionalLoginMiddleware)
 	queueGroup.POST("", h.CreateQueueItem, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeQueueAdmin))
 	queueGroup.GET("", h.GetQueueItems, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeQueueRead))
 	queueGroup.GET("/:id", h.GetQueueItem, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeQueueRead))
@@ -307,10 +364,10 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	queueGroup.DELETE("/:id", h.DeleteQueueItem, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeQueueAdmin))
 	queueGroup.GET("/:id/tail", h.ReadQueueLogFile, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeQueueRead))
 	queueGroup.POST("/:id/stop", h.StopQueueItem, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeQueueAdmin))
-	queueGroup.POST("/task/start", h.StartQueueTask, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeQueueWrite))
+	queueGroup.POST("/task/start", h.StartQueueTask, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeQueueWrite))
 
 	// Twitch
-	twitchGroup := e.Group("/twitch")
+	twitchGroup := e.Group("/twitch", optionalLoginMiddleware)
 	twitchGroup.GET("/channel", h.GetTwitchChannel)
 	twitchGroup.GET("/video", h.GetTwitchVideo)
 	// twitchGroup.GET("/gql/video", h.GQLGetTwitchVideo)
@@ -321,7 +378,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// All POSTs accept either a session cookie or an API key. Archive
 	// channel/video are write-tier (Archiver role); the chat converter
 	// is admin-tier (Admin role).
-	archiveGroup := e.Group("/archive")
+	archiveGroup := e.Group("/archive", optionalLoginMiddleware)
 	archiveGroup.POST("/channel", h.ArchiveChannel, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeArchiveWrite))
 	archiveGroup.POST("/video", h.ArchiveVideo, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.ArchiverRole, utils.ApiKeyScopeArchiveWrite))
 	archiveGroup.POST("/convert-twitch-live-chat", h.ConvertTwitchChat, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeArchiveAdmin))
@@ -332,7 +389,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// API key with system:read. The /admin/api-keys management endpoints
 	// further down stay session-only — minting keys requires the admin
 	// web UI to prevent key-mints-key escalation.
-	adminGroup := e.Group("/admin")
+	adminGroup := e.Group("/admin", optionalLoginMiddleware)
 	adminGroup.GET("/video-statistics", h.GetVideoStatistics, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeSystemRead))
 	adminGroup.GET("/system-overview", h.GetSystemOverview, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeSystemRead))
 	adminGroup.GET("/storage-distribution", h.GetStorageDistribution, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeSystemRead))
@@ -352,14 +409,14 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// All endpoints require AdminRole for sessions. API keys are gated
 	// at user:read for GETs, user:write for PUT, user:admin for DELETE
 	// — same tier-by-method pattern used elsewhere.
-	userGroup := e.Group("/user")
+	userGroup := e.Group("/user", optionalLoginMiddleware)
 	userGroup.GET("", h.GetUsers, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeUserRead))
 	userGroup.GET("/:id", h.GetUser, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeUserRead))
 	userGroup.PUT("/:id", h.UpdateUser, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeUserWrite))
 	userGroup.DELETE("/:id", h.DeleteUser, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeUserAdmin))
 
 	// Config
-	configGroup := e.Group("/config")
+	configGroup := e.Group("/config", optionalLoginMiddleware)
 	configGroup.GET("", h.GetConfig, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeConfigRead))
 	configGroup.PUT("", h.UpdateConfig, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeConfigWrite))
 
@@ -367,17 +424,17 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	//
 	// Editor-role surface: GETs at live:read, mutations at live:write
 	// (DELETE inclusive, mirroring the role tier).
-	liveGroup := e.Group("/live")
+	liveGroup := e.Group("/live", optionalLoginMiddleware)
 	liveGroup.GET("", h.GetLiveWatchedChannels, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveRead))
 	liveGroup.POST("", h.AddLiveWatchedChannel, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveWrite))
 	liveGroup.PUT("/:id", h.UpdateLiveWatchedChannel, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveWrite))
 	liveGroup.DELETE("/:id", h.DeleteLiveWatchedChannel, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveWrite))
-	liveGroup.GET("/check", h.Check, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveRead))
+	liveGroup.POST("/check", h.Check, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeLiveWrite))
 	// liveGroup.GET("/vod", h.CheckVodWatchedChannels, AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.EditorRole))
 	// liveGroup.POST("/archive", h.ArchiveLiveChannel, AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.ArchiverRole))
 
 	// Playback
-	playbackGroup := e.Group("/playback")
+	playbackGroup := e.Group("/playback", optionalLoginMiddleware)
 	playbackGroup.GET("", h.GetAllProgress, AuthGuardMiddleware, AuthGetUserMiddleware)
 	playbackGroup.GET("/:id", h.GetProgress, AuthGuardMiddleware, AuthGetUserMiddleware)
 	playbackGroup.POST("/progress", h.UpdateProgress, AuthGuardMiddleware, AuthGetUserMiddleware)
@@ -391,7 +448,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// All write endpoints accept either a session cookie or an API key.
 	// Issue #1070's second use case: scripts that auto-create or
 	// reorder playlists. GET endpoints stay unauthenticated.
-	playlistGroup := e.Group("/playlist")
+	playlistGroup := e.Group("/playlist", optionalLoginMiddleware)
 	playlistGroup.GET("/:id", h.GetPlaylist)
 	playlistGroup.GET("", h.GetPlaylists)
 	playlistGroup.POST("", h.CreatePlaylist, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopePlaylistWrite))
@@ -405,7 +462,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	playlistGroup.POST("/:id/rules/test", h.TestPlaylistRules, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopePlaylistWrite))
 
 	// Task
-	taskGroup := e.Group("/task")
+	taskGroup := e.Group("/task", optionalLoginMiddleware)
 	taskGroup.POST("/start", h.StartTask, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeTaskAdmin))
 
 	// Notification
@@ -413,7 +470,7 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	// All endpoints require AdminRole for sessions. API keys are gated
 	// at notification:read for GETs, notification:write for create/
 	// update/test, notification:admin for DELETE.
-	notificationGroup := e.Group("/notification")
+	notificationGroup := e.Group("/notification", optionalLoginMiddleware)
 	notificationGroup.GET("", h.GetNotifications, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeNotificationRead))
 	notificationGroup.GET("/:id", h.GetNotification, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeNotificationRead))
 	notificationGroup.POST("", h.CreateNotification, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeNotificationWrite))
@@ -422,19 +479,19 @@ func groupV1Routes(e *echo.Group, h *Handler) {
 	notificationGroup.POST("/:id/test", h.TestNotification, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.AdminRole, utils.ApiKeyScopeNotificationWrite))
 
 	// Chapter
-	chapterGroup := e.Group("/chapter")
+	chapterGroup := e.Group("/chapter", optionalLoginMiddleware)
 	chapterGroup.GET("/video/:videoId", h.GetVideoChapters)
 	chapterGroup.GET("/video/:videoId/webvtt", h.GetWebVTTChapters)
 
 	// Category
-	categoryGroup := e.Group("/category")
+	categoryGroup := e.Group("/category", optionalLoginMiddleware)
 	categoryGroup.GET("", h.GetCategories)
 
 	// Blocked
 	//
 	// Public reads stay public. Write endpoints (block/unblock) accept
 	// API keys at blocked_video:write — Editor role for sessions.
-	blockedGroup := e.Group("/blocked-video")
+	blockedGroup := e.Group("/blocked-video", optionalLoginMiddleware)
 	blockedGroup.GET("", h.GetBlockedVideos)
 	blockedGroup.POST("/:id", h.CreateBlockedVideo, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeBlockedVideoWrite))
 	blockedGroup.DELETE("/:id", h.DeleteBlockedVideo, AuthAPIKeyOrSessionMiddleware, AuthGetUserMiddleware, RequireRoleOrScope(utils.EditorRole, utils.ApiKeyScopeBlockedVideoWrite))

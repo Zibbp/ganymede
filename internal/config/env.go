@@ -55,6 +55,10 @@ type EnvConfig struct {
 
 	// frontend
 	CDN_URL string `env:"CDN_URL, default="` // Populate if using an external host for the static files (Nginx, S3, etc). By default Ganymede will serve the VIDEOS_DIR directory.
+	// security
+	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS, default="` // Comma-separated allowed browser origins for credentialed CORS.
+	RequireLogin       bool   `env:"REQUIRE_LOGIN, default=false"`
+	ForceLogin         bool   `env:"FORCE_LOGIN, default=false"`
 }
 
 const fileSuffix = "_FILE"

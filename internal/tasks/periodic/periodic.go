@@ -489,7 +489,7 @@ func (w UpdateTwitchChannelsWorker) Work(ctx context.Context, job *river.Job[Upd
 		})
 		if chErr != nil {
 			logger.Warn().Err(chErr).Str("channel_id", c.ID.String()).Msg("error resolving channel folder template, falling back to channel login name")
-			channelFolderName = platformChannel.Login
+			channelFolderName = utils.SanitizeFileName(platformChannel.Login)
 		}
 
 		channelDirectory := fmt.Sprintf("%s/%s", env.VideosDir, channelFolderName)

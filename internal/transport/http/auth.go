@@ -2,11 +2,13 @@ package http
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zibbp/ganymede/ent"
+	internalAuth "github.com/zibbp/ganymede/internal/auth"
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/user"
 )
@@ -21,7 +23,7 @@ type AuthService interface {
 
 type RegisterRequest struct {
 	Username string `json:"username" validate:"required,min=3,max=50"`
-	Password string `json:"password" validate:"required,min=8"`
+	Password string `json:"password" validate:"required,min=8,max=72"`
 }
 
 type LoginRequest struct {
@@ -31,7 +33,7 @@ type LoginRequest struct {
 
 type ChangePasswordRequest struct {
 	OldPassword        string `json:"old_password" validate:"required"`
-	NewPassword        string `json:"new_password" validate:"required,min=8"`
+	NewPassword        string `json:"new_password" validate:"required,min=8,max=72"`
 	ConfirmNewPassword string `json:"confirm_new_password" validate:"required,eqfield=NewPassword"`
 }
 
@@ -64,6 +66,15 @@ func (h *Handler) Register(c echo.Context) error {
 
 	u, err := h.Service.AuthService.Register(c.Request().Context(), userDto)
 	if err != nil {
+		if errors.Is(err, internalAuth.ErrTooManyRequests) {
+			return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
+		}
+		if errors.Is(err, internalAuth.ErrPasswordTooLong) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
+		if errors.Is(err, internalAuth.ErrRegistrationDisabled) {
+			return ErrorResponse(c, http.StatusForbidden, err.Error())
+		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
 	return SuccessResponse(c, u, "successfully registered")
@@ -98,6 +109,9 @@ func (h *Handler) Login(c echo.Context) error {
 
 	u, err := h.Service.AuthService.Login(c.Request().Context(), userDto)
 	if err != nil {
+		if errors.Is(err, internalAuth.ErrTooManyRequests) {
+			return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
+		}
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
 
@@ -194,8 +208,29 @@ func (h *Handler) ChangePassword(c echo.Context) error {
 
 	err := h.Service.AuthService.ChangePassword(c.Request().Context(), user.ID, changePasswordRequest.OldPassword, changePasswordRequest.NewPassword)
 	if err != nil {
+		if errors.Is(err, internalAuth.ErrTooManyRequests) {
+			return ErrorResponse(c, http.StatusTooManyRequests, err.Error())
+		}
+		if errors.Is(err, internalAuth.ErrPasswordTooLong) {
+			return ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
 	}
+
+	// Revoke every existing session for this user, then rotate the current
+	// session token so the user making the change stays signed in.
+	if err := h.SessionManager.Iterate(c.Request().Context(), func(ctx context.Context) error {
+		if h.SessionManager.GetString(ctx, "user_id") == user.ID.String() {
+			return h.SessionManager.Destroy(ctx)
+		}
+		return nil
+	}); err != nil {
+		return ErrorResponse(c, http.StatusInternalServerError, "password changed, but failed to revoke existing sessions")
+	}
+	if err := h.SessionManager.RenewToken(c.Request().Context()); err != nil {
+		return ErrorResponse(c, http.StatusInternalServerError, "password changed, but failed to rotate current session")
+	}
+	h.SessionManager.Put(c.Request().Context(), "user_id", user.ID.String())
 
 	return SuccessResponse(c, "", "password changed")
 }
@@ -211,6 +246,9 @@ func (h *Handler) ChangePassword(c echo.Context) error {
 //	@Failure		500	{object}	utils.ErrorResponse
 //	@Router			/auth/oauth/callback [get]
 func (h *Handler) OAuthCallback(c echo.Context) error {
+	if !config.GetEnvConfig().OAuthEnabled {
+		return ErrorResponse(c, http.StatusForbidden, "OAuth is disabled")
+	}
 	user, err := h.Service.AuthService.OAuthCallback(c)
 	if err != nil {
 		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
@@ -219,6 +257,11 @@ func (h *Handler) OAuthCallback(c echo.Context) error {
 		return ErrorResponse(c, http.StatusInternalServerError, "oauth callback returned nil user")
 	}
 
+	// Rotate the session token for OAuth logins just like password logins to
+	// prevent session fixation.
+	if err := h.SessionManager.RenewToken(c.Request().Context()); err != nil {
+		return ErrorResponse(c, http.StatusInternalServerError, "failed to rotate session")
+	}
 	h.SessionManager.Put(c.Request().Context(), "user_id", user.ID.String())
 
 	// redirect to frontend /oauth page to set state in frontend

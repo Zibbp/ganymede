@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +23,7 @@ import (
 	"github.com/zibbp/ganymede/ent/vod"
 	"github.com/zibbp/ganymede/internal/cache"
 	"github.com/zibbp/ganymede/internal/chat"
+	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/database"
 	"github.com/zibbp/ganymede/internal/platform"
 	"github.com/zibbp/ganymede/internal/tasks"
@@ -34,6 +37,9 @@ type Service struct {
 	RiverClient *tasks_client.RiverClient
 	Platform    platform.Platform
 }
+
+// maxUnpaginatedVods bounds legacy endpoints that return all VODs at once.
+const maxUnpaginatedVods = 5000
 
 func NewService(store *database.Database, riverClient *tasks_client.RiverClient, platform platform.Platform) *Service {
 	return &Service{Store: store, RiverClient: riverClient, Platform: platform}
@@ -103,6 +109,9 @@ func (s *Service) CreateVodWithClient(ctx context.Context, client *ent.Client, v
 	if err := validateVodPaths(vodDto); err != nil {
 		return nil, fmt.Errorf("error creating vod: %w", err)
 	}
+	if err := checkVodPathConflicts(ctx, client, vodDto.ID, vodDtoToPathSet(vodDto)); err != nil {
+		return nil, fmt.Errorf("error creating vod: %w", err)
+	}
 	v, err := client.Vod.Create().SetID(vodDto.ID).SetChannelID(cUUID).SetExtID(vodDto.ExtID).SetExtStreamID(vodDto.ExtStreamID).SetPlatform(vodDto.Platform).SetType(vodDto.Type).SetTitle(vodDto.Title).SetDuration(vodDto.Duration).SetViews(vodDto.Views).SetResolution(vodDto.Resolution).SetStatus(vodDto.Status).SetThumbnailPath(vodDto.ThumbnailPath).SetWebThumbnailPath(vodDto.WebThumbnailPath).SetVideoPath(vodDto.VideoPath).SetChatPath(vodDto.ChatPath).SetChatVideoPath(vodDto.ChatVideoPath).SetInfoPath(vodDto.InfoPath).SetCaptionPath(vodDto.CaptionPath).SetStreamedAt(vodDto.StreamedAt).SetFolderName(vodDto.FolderName).SetFileName(vodDto.FileName).SetLocked(vodDto.Locked).SetNillableNotes(vodDto.Notes).SetTmpVideoDownloadPath(vodDto.TmpVideoDownloadPath).SetTmpVideoConvertPath(vodDto.TmpVideoConvertPath).SetTmpChatDownloadPath(vodDto.TmpChatDownloadPath).SetTmpLiveChatDownloadPath(vodDto.TmpLiveChatDownloadPath).SetTmpLiveChatConvertPath(vodDto.TmpLiveChatConvertPath).SetTmpChatRenderPath(vodDto.TmpChatRenderPath).SetLiveChatPath(vodDto.LiveChatPath).SetLiveChatConvertPath(vodDto.LiveChatConvertPath).SetVideoHlsPath(vodDto.VideoHLSPath).SetTmpVideoHlsPath(vodDto.TmpVideoHLSPath).SetClipVodOffset(vodDto.ClipVodOffset).SetClipExtVodID(vodDto.ClipExtVodID).Save(ctx)
 	if err != nil {
 		log.Debug().Err(err).Msg("error creating vod")
@@ -116,7 +125,7 @@ func (s *Service) CreateVodWithClient(ctx context.Context, client *ent.Client, v
 }
 
 func (s *Service) GetVods(c echo.Context) ([]*ent.Vod, error) {
-	v, err := s.Store.Client.Vod.Query().WithChannel().Order(ent.Desc(vod.FieldStreamedAt)).All(c.Request().Context())
+	v, err := s.Store.Client.Vod.Query().WithChannel().Order(ent.Desc(vod.FieldStreamedAt)).Limit(maxUnpaginatedVods).All(c.Request().Context())
 	if err != nil {
 		log.Debug().Err(err).Msg("error getting vods")
 		return nil, fmt.Errorf("error getting vods: %v", err)
@@ -126,7 +135,7 @@ func (s *Service) GetVods(c echo.Context) ([]*ent.Vod, error) {
 }
 
 func (s *Service) GetVodsByChannel(c echo.Context, cUUID uuid.UUID) ([]*ent.Vod, error) {
-	v, err := s.Store.Client.Vod.Query().Where(vod.HasChannelWith(channel.ID(cUUID))).Order(ent.Desc(vod.FieldStreamedAt)).All(c.Request().Context())
+	v, err := s.Store.Client.Vod.Query().Where(vod.HasChannelWith(channel.ID(cUUID))).Order(ent.Desc(vod.FieldStreamedAt)).Limit(maxUnpaginatedVods).All(c.Request().Context())
 	if err != nil {
 		log.Debug().Err(err).Msg("error getting vods by channel")
 		return nil, fmt.Errorf("error getting vods by channel: %v", err)
@@ -185,8 +194,34 @@ func (s *Service) DeleteVod(ctx context.Context, vodID uuid.UUID, deleteFiles bo
 }
 
 func (s *Service) UpdateVod(c echo.Context, vodID uuid.UUID, vodDto Vod, cUUID uuid.UUID) (*ent.Vod, error) {
-	if err := validateVodPaths(vodDto); err != nil {
+	existing, err := s.Store.Client.Vod.Get(c.Request().Context(), vodID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, fmt.Errorf("vod not found")
+		}
 		return nil, fmt.Errorf("error updating vod: %w", err)
+	}
+	p := vodDtoToPathSet(vodDto)
+	if existing.FolderName != "" {
+		p.FolderName = existing.FolderName
+	}
+	if p.HasAnyPaths() {
+		if err := vods_utility.ValidateVodPathSet(p, config.GetEnvConfig()); err != nil {
+			return nil, fmt.Errorf("error updating vod: %w", err)
+		}
+		oldPathSet := vods_utility.VodPathSetFromEntity(existing)
+		if oldRoot, oldErr := oldPathSet.ArchiveRoot(); oldErr == nil {
+			newRoot, newErr := p.ArchiveRoot()
+			if newErr != nil {
+				return nil, fmt.Errorf("error updating vod: %w: %v", utils.ErrInvalidPath, newErr)
+			}
+			if filepath.Clean(newRoot) != filepath.Clean(oldRoot) {
+				return nil, fmt.Errorf("error updating vod: %w: archive directory cannot be changed through the VOD API", utils.ErrInvalidPath)
+			}
+		}
+		if err := checkVodPathConflicts(c.Request().Context(), s.Store.Client, vodID, p); err != nil {
+			return nil, fmt.Errorf("error updating vod: %w", err)
+		}
 	}
 	v, err := s.Store.Client.Vod.UpdateOneID(vodID).SetChannelID(cUUID).SetExtID(vodDto.ExtID).SetExtID(vodDto.ExtID).SetPlatform(vodDto.Platform).SetType(vodDto.Type).SetTitle(vodDto.Title).SetDuration(vodDto.Duration).SetViews(vodDto.Views).SetResolution(vodDto.Resolution).SetStatus(vodDto.Status).SetThumbnailPath(vodDto.ThumbnailPath).SetWebThumbnailPath(vodDto.WebThumbnailPath).SetVideoPath(vodDto.VideoPath).SetChatPath(vodDto.ChatPath).SetChatVideoPath(vodDto.ChatVideoPath).SetInfoPath(vodDto.InfoPath).SetCaptionPath(vodDto.CaptionPath).SetStreamedAt(vodDto.StreamedAt).SetLocked(vodDto.Locked).SetNillableNotes(vodDto.Notes).SetClipVodOffset(vodDto.ClipVodOffset).SetClipExtVodID(vodDto.ClipExtVodID).Save(c.Request().Context())
 	if err != nil {
@@ -200,6 +235,129 @@ func (s *Service) UpdateVod(c echo.Context, vodID uuid.UUID, vodDto Vod, cUUID u
 	}
 
 	return v, nil
+}
+
+func vodDtoToPathSet(vodDto Vod) vods_utility.VodPathSet {
+	return vods_utility.VodPathSet{
+		FolderName:              vodDto.FolderName,
+		ThumbnailPath:           vodDto.ThumbnailPath,
+		WebThumbnailPath:        vodDto.WebThumbnailPath,
+		VideoPath:               vodDto.VideoPath,
+		VideoHLSPath:            vodDto.VideoHLSPath,
+		ChatPath:                vodDto.ChatPath,
+		LiveChatPath:            vodDto.LiveChatPath,
+		LiveChatConvertPath:     vodDto.LiveChatConvertPath,
+		ChatVideoPath:           vodDto.ChatVideoPath,
+		InfoPath:                vodDto.InfoPath,
+		CaptionPath:             vodDto.CaptionPath,
+		TmpVideoDownloadPath:    vodDto.TmpVideoDownloadPath,
+		TmpVideoConvertPath:     vodDto.TmpVideoConvertPath,
+		TmpChatDownloadPath:     vodDto.TmpChatDownloadPath,
+		TmpLiveChatDownloadPath: vodDto.TmpLiveChatDownloadPath,
+		TmpLiveChatConvertPath:  vodDto.TmpLiveChatConvertPath,
+		TmpChatRenderPath:       vodDto.TmpChatRenderPath,
+		TmpVideoHLSPath:         vodDto.TmpVideoHLSPath,
+	}
+}
+
+// checkVodPathConflicts rejects attempts to reuse another VOD's archive
+// directory. This protects against an Editor-supplied VOD path overwriting
+// media/metadata belonging to an existing archive.
+func checkVodPathConflicts(ctx context.Context, client *ent.Client, vodID uuid.UUID, p vods_utility.VodPathSet) error {
+	if !p.HasAnyPaths() {
+		return nil
+	}
+	root, err := p.ArchiveRoot()
+	if err != nil {
+		return err
+	}
+	root = filepath.Clean(root)
+	prefix := root + string(filepath.Separator)
+	conflicts, err := client.Vod.Query().Where(
+		vod.IDNEQ(vodID),
+		vod.Or(
+			vod.ThumbnailPathHasPrefix(prefix),
+			vod.WebThumbnailPathHasPrefix(prefix),
+			vod.VideoPathHasPrefix(prefix),
+			vod.VideoHlsPathHasPrefix(prefix),
+			vod.ChatPathHasPrefix(prefix),
+			vod.LiveChatPathHasPrefix(prefix),
+			vod.LiveChatConvertPathHasPrefix(prefix),
+			vod.ChatVideoPathHasPrefix(prefix),
+			vod.InfoPathHasPrefix(prefix),
+			vod.CaptionPathHasPrefix(prefix),
+		),
+	).Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("check path conflicts: %w", err)
+	}
+	if conflicts {
+		return fmt.Errorf("%w: archive directory %q is already used by another VOD", utils.ErrInvalidPath, root)
+	}
+
+	// Also reject a new archive directory nested inside an existing VOD's
+	// archive, which could otherwise be deleted or overwritten with the parent.
+	env := config.GetEnvConfig()
+	absVideos, err := filepath.Abs(filepath.Clean(env.VideosDir))
+	if err != nil {
+		return fmt.Errorf("resolve videos directory: %w", err)
+	}
+	var ancestorPrefixes []string
+	for ancestor := filepath.Dir(root); ; {
+		absAncestor, err := filepath.Abs(filepath.Clean(ancestor))
+		if err != nil {
+			break
+		}
+		rel, err := filepath.Rel(absVideos, absAncestor)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			break
+		}
+		depth := 0
+		for _, component := range strings.Split(rel, string(filepath.Separator)) {
+			if component != "" && component != "." {
+				depth++
+			}
+		}
+		if depth >= 2 {
+			ancestorPrefixes = append(ancestorPrefixes, absAncestor+string(filepath.Separator))
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			break
+		}
+		ancestor = parent
+	}
+	if len(ancestorPrefixes) > 0 {
+		preds := make([]predicate.Vod, 0, len(ancestorPrefixes)*2)
+		for _, ancestorPrefix := range ancestorPrefixes {
+			preds = append(preds, vod.VideoPathHasPrefix(ancestorPrefix), vod.VideoHlsPathHasPrefix(ancestorPrefix))
+		}
+		rows, err := client.Vod.Query().
+			Where(vod.IDNEQ(vodID), vod.Or(preds...)).
+			Select(vod.FieldVideoPath, vod.FieldVideoHlsPath).
+			All(ctx)
+		if err != nil {
+			return fmt.Errorf("check ancestor path conflicts: %w", err)
+		}
+		for _, row := range rows {
+			otherRoot, rootErr := (vods_utility.VodPathSet{
+				VideoPath:    row.VideoPath,
+				VideoHLSPath: row.VideoHlsPath,
+			}).ArchiveRoot()
+			if rootErr != nil {
+				continue
+			}
+			if pathsOverlap(root, filepath.Clean(otherRoot)) {
+				return fmt.Errorf("%w: archive directory %q overlaps another VOD", utils.ErrInvalidPath, root)
+			}
+		}
+	}
+	return nil
+}
+
+func pathsOverlap(a, b string) bool {
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
 }
 
 func (s *Service) CheckVodExists(extID string) (bool, error) {
@@ -384,6 +542,9 @@ func (s *Service) GetUserIdFromChat(c echo.Context, vodID uuid.UUID) (*int64, er
 		log.Debug().Err(err).Msg("error getting vod")
 		return nil, fmt.Errorf("error getting vod: %v", err)
 	}
+	if err := vods_utility.ValidateVodEntityPaths(v); err != nil {
+		return nil, fmt.Errorf("invalid vod paths: %w", err)
+	}
 	data, err := utils.ReadChatFile(v.ChatPath)
 	if err != nil {
 		log.Debug().Err(err).Msg("error reading chat file")
@@ -469,13 +630,6 @@ func (s *Service) GetVodChatCommentsFromChatter(c echo.Context, vodID uuid.UUID,
 		return nil, fmt.Errorf("error getting vod chat: %v", err)
 	}
 
-	cachedUserComments, exists := cache.Cache().Get(v.ID.String() + "#c:" + chatterID)
-
-	if exists {
-		comments := cachedUserComments.([]chat.Comment)
-		return &comments, nil
-	}
-
 	var comments []chat.Comment
 	cacheData, exists := cache.Cache().Get(v.ID.String())
 	if !exists {
@@ -503,12 +657,6 @@ func (s *Service) GetVodChatCommentsFromChatter(c echo.Context, vodID uuid.UUID,
 		}
 	}
 
-	err = cache.Cache().Set(v.ID.String()+"#c:"+chatterID, filteredComments, 10*time.Minute)
-	if err != nil {
-		log.Debug().Err(err).Msg("error setting cache")
-		return nil, fmt.Errorf("error setting cache: %v", err)
-	}
-
 	return &filteredComments, nil
 }
 
@@ -516,6 +664,9 @@ func loadChatIntoCache(vod *ent.Vod) error {
 	var chatData *chat.ChatNoEmotes
 	var comments []chat.Comment
 
+	if err := vods_utility.ValidateVodEntityPaths(vod); err != nil {
+		return fmt.Errorf("invalid vod paths: %w", err)
+	}
 	data, err := utils.ReadChatFile(vod.ChatPath)
 	if err != nil {
 		log.Debug().Err(err).Msg("error getting vod chat")
@@ -607,6 +758,9 @@ func (s *Service) GetChatEmotes(ctx context.Context, vodID uuid.UUID) (*platform
 	v, err := s.Store.Client.Vod.Query().Where(vod.ID(vodID)).Only(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if err := vods_utility.ValidateVodEntityPaths(v); err != nil {
+		return nil, fmt.Errorf("invalid vod paths: %w", err)
 	}
 	data, err := utils.ReadChatFile(v.ChatPath)
 	if err != nil {
@@ -747,6 +901,9 @@ func (s *Service) GetChatBadges(ctx context.Context, vodID uuid.UUID) (*platform
 	v, err := s.Store.Client.Vod.Query().Where(vod.ID(vodID)).Only(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("error getting vod chat emotes: %v", err)
+	}
+	if err := vods_utility.ValidateVodEntityPaths(v); err != nil {
+		return nil, fmt.Errorf("invalid vod paths: %w", err)
 	}
 	data, err := utils.ReadChatFile(v.ChatPath)
 	if err != nil {

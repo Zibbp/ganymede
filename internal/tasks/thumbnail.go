@@ -15,6 +15,7 @@ import (
 	"github.com/zibbp/ganymede/internal/exec"
 	"github.com/zibbp/ganymede/internal/storagetemplate"
 	"github.com/zibbp/ganymede/internal/utils"
+	vods_utility "github.com/zibbp/ganymede/internal/vod/utility"
 )
 
 type GenerateStaticThumbnailArgs struct {
@@ -54,15 +55,11 @@ func (w GenerateStaticThubmnailWorker) Work(ctx context.Context, job *river.Job[
 		return err
 	}
 
-	env := config.GetEnvConfig()
-	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
-		return fmt.Errorf("invalid video path: %w", err)
+	if video.Duration <= 0 {
+		return fmt.Errorf("invalid video duration %d", video.Duration)
 	}
-	if err := utils.ValidatePathWithinRoots(video.ThumbnailPath, env.VideosDir); err != nil {
-		return fmt.Errorf("invalid thumbnail path: %w", err)
-	}
-	if err := utils.ValidatePathWithinRoots(video.WebThumbnailPath, env.VideosDir); err != nil {
-		return fmt.Errorf("invalid web thumbnail path: %w", err)
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return fmt.Errorf("invalid video paths: %w", err)
 	}
 
 	// get random time
@@ -129,16 +126,10 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 
 	logger.Info().Str("video_id", video.ID.String()).Msg("generating sprite thumbnails for video")
 
+	if err := vods_utility.ValidateVodEntityPaths(video); err != nil {
+		return fmt.Errorf("invalid video paths: %w", err)
+	}
 	env := config.GetEnvConfig()
-
-	if err := utils.ValidatePathWithinRoots(video.VideoPath, env.VideosDir); err != nil {
-		return fmt.Errorf("invalid video path: %w", err)
-	}
-	if video.ThumbnailPath != "" {
-		if err := utils.ValidatePathWithinRoots(video.ThumbnailPath, env.VideosDir); err != nil {
-			return fmt.Errorf("invalid thumbnail path: %w", err)
-		}
-	}
 
 	// Create temp directory
 	tmpThumbnailsDirectory, err := os.MkdirTemp(env.TempDir, video.ID.String())
@@ -162,14 +153,17 @@ func (w GenerateSpriteThumbnailWorker) Work(ctx context.Context, job *river.Job[
 		})
 		if chErr != nil {
 			log.Warn().Err(chErr).Msg("error resolving channel folder template, falling back to channel login name")
-			channelFolderName = channel.Name
+			channelFolderName = utils.SanitizeFileName(channel.Name)
 		}
 		rootVideoPath = fmt.Sprintf("%s/%s/%s", env.VideosDir, channelFolderName, video.FolderName)
 	}
-	if err := utils.ValidatePathWithinRoots(rootVideoPath, env.VideosDir); err != nil {
-		return fmt.Errorf("invalid video directory: %w", err)
-	}
 	spritesDirectory := fmt.Sprintf("%s/sprites", rootVideoPath)
+	if err := utils.ValidatePathWithinRoots(spritesDirectory, env.VideosDir); err != nil {
+		return fmt.Errorf("invalid sprites directory: %w", err)
+	}
+	if err := utils.ValidatePathWithinRoots(spritesDirectory, rootVideoPath); err != nil {
+		return fmt.Errorf("invalid sprites directory: %w", err)
+	}
 
 	err = os.MkdirAll(spritesDirectory, os.ModePerm)
 	if err != nil {

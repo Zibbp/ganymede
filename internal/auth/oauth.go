@@ -3,11 +3,13 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
@@ -60,8 +62,31 @@ func generateSecureRandomString() (string, error) {
 	return base64.URLEncoding.EncodeToString(b), nil
 }
 
+func oauthCookieSecure(c echo.Context) bool {
+	if c.Request().TLS != nil {
+		return true
+	}
+	proto := c.Request().Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(proto, ','); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+func setOAuthCookie(c echo.Context, name, value string) {
+	cookie := new(http.Cookie)
+	cookie.Name = name
+	cookie.Value = value
+	cookie.Path = "/"
+	cookie.MaxAge = 600
+	cookie.HttpOnly = true
+	cookie.Secure = oauthCookieSecure(c)
+	cookie.SameSite = http.SameSiteLaxMode
+	c.SetCookie(cookie)
+}
+
 func (s *Service) OAuthRedirect(c echo.Context) error {
-	// generate state and nonce
+	// generate state, nonce, and PKCE verifier
 	state, err := generateSecureRandomString()
 	if err != nil {
 		return err
@@ -70,25 +95,21 @@ func (s *Service) OAuthRedirect(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	verifier, err := generateSecureRandomString()
+	if err != nil {
+		return err
+	}
 
-	stateCookie := new(http.Cookie)
-	stateCookie.Name = "oidc_state"
-	stateCookie.Value = state
-	stateCookie.Path = "/"
-	stateCookie.HttpOnly = true
-	stateCookie.SameSite = http.SameSiteLaxMode
-	c.SetCookie(stateCookie)
+	setOAuthCookie(c, "oidc_state", state)
+	setOAuthCookie(c, "oidc_nonce", nonce)
+	setOAuthCookie(c, "oidc_pkce", verifier)
 
-	nonceCookie := new(http.Cookie)
-	nonceCookie.Name = "oidc_nonce"
-	nonceCookie.Value = nonce
-	nonceCookie.Path = "/"
-	nonceCookie.HttpOnly = true
-	nonceCookie.SameSite = http.SameSiteLaxMode
-	c.SetCookie(nonceCookie)
-
+	challengeBytes := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(challengeBytes[:])
 	authURL := s.OAuth.Config.AuthCodeURL(state,
 		oauth2.SetAuthURLParam("nonce", nonce),
+		oauth2.SetAuthURLParam("code_challenge", challenge),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
 		oauth2.AccessTypeOffline,
 	)
 	err = c.Redirect(http.StatusTemporaryRedirect, authURL)
@@ -99,6 +120,11 @@ func (s *Service) OAuthRedirect(c echo.Context) error {
 }
 
 func (s *Service) OAuthCallback(c echo.Context) (*ent.User, error) {
+	// Consume the short-lived flow cookies regardless of callback outcome.
+	defer clearCookie(c, "oidc_state")
+	defer clearCookie(c, "oidc_nonce")
+	defer clearCookie(c, "oidc_pkce")
+
 	// Retrieve and validate state
 	stateCookie, err := c.Cookie("oidc_state")
 	if err != nil {
@@ -111,14 +137,29 @@ func (s *Service) OAuthCallback(c echo.Context) (*ent.User, error) {
 		return nil, fmt.Errorf("nonce cookie not found: %w", err)
 	}
 
+	pkceCookie, err := c.Cookie("oidc_pkce")
+	if err != nil {
+		return nil, fmt.Errorf("pkce cookie not found: %w", err)
+	}
+
 	// Verify state to prevent CSRF
 	urlState := c.QueryParam("state")
-	if urlState != stateCookie.Value {
+	if urlState == "" || stateCookie.Value == "" || urlState != stateCookie.Value {
 		return nil, fmt.Errorf("invalid state parameter")
 	}
 
-	// Exchange authorization code for tokens
-	oauth2Token, err := s.OAuth.Config.Exchange(c.Request().Context(), c.QueryParam("code"))
+	// Exchange authorization code for tokens with PKCE verifier
+	if c.QueryParam("code") == "" {
+		return nil, fmt.Errorf("missing authorization code")
+	}
+	if pkceCookie.Value == "" {
+		return nil, fmt.Errorf("missing pkce verifier")
+	}
+	oauth2Token, err := s.OAuth.Config.Exchange(
+		c.Request().Context(),
+		c.QueryParam("code"),
+		oauth2.VerifierOption(pkceCookie.Value),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to exchange token: %w", err)
 	}
@@ -151,17 +192,16 @@ func (s *Service) OAuthCallback(c echo.Context) (*ent.User, error) {
 	}
 
 	// Verify nonce to prevent replay attack
-	if claims.Nonce != nonceCookie.Value {
+	if claims.Nonce == "" || nonceCookie.Value == "" || claims.Nonce != nonceCookie.Value {
 		return nil, fmt.Errorf("invalid nonce")
 	}
-
-	// Clear cookies
-	clearCookie(c, "oidc_state")
-	clearCookie(c, "oidc_nonce")
 
 	// assert required fields
 	if claims.PreferredUsername == "" {
 		return nil, fmt.Errorf("preferred_username required, ensure your idP is returning this claim")
+	}
+	if strings.TrimSpace(claims.Sub) == "" {
+		return nil, fmt.Errorf("sub required, ensure your idP is returning this claim")
 	}
 
 	// create or update user
@@ -202,6 +242,9 @@ func clearCookie(c echo.Context, name string) {
 	cookie.Value = ""
 	cookie.MaxAge = -1
 	cookie.Path = "/"
+	cookie.HttpOnly = true
+	cookie.Secure = oauthCookieSecure(c)
+	cookie.SameSite = http.SameSiteLaxMode
 	c.SetCookie(cookie)
 }
 

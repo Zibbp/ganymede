@@ -2,17 +2,19 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/zibbp/ganymede/ent"
 	entUser "github.com/zibbp/ganymede/ent/user"
+	"github.com/zibbp/ganymede/internal/api_key"
 	"github.com/zibbp/ganymede/internal/config"
 	"github.com/zibbp/ganymede/internal/database"
-	"github.com/zibbp/ganymede/internal/api_key"
 	"github.com/zibbp/ganymede/internal/user"
 	"github.com/zibbp/ganymede/internal/utils"
 	"golang.org/x/crypto/bcrypt"
@@ -79,9 +81,51 @@ func NewService(store *database.Database, envConfig *config.EnvConfig) *Service 
 	}
 }
 
+// bcryptMaxPasswordBytes is bcrypt's hard input limit.
+const bcryptMaxPasswordBytes = 72
+
+var dummyPasswordHash = sync.OnceValue(func() []byte {
+	hash, _ := bcrypt.GenerateFromPassword([]byte("ganymede-dummy-password-not-used"), 14)
+	return hash
+})
+
+// ErrPasswordTooLong indicates a plaintext password exceeds bcrypt's limit.
+var ErrPasswordTooLong = fmt.Errorf("password must be at most %d bytes", bcryptMaxPasswordBytes)
+
+// ErrRegistrationDisabled indicates self-registration is turned off.
+var ErrRegistrationDisabled = errors.New("registration is disabled")
+
+// ErrTooManyRequests is returned when the bcrypt concurrency limiter is full.
+var ErrTooManyRequests = errors.New("too many authentication requests, try again shortly")
+
+var bcryptSemaphore = make(chan struct{}, 4)
+
+func acquireBcrypt(ctx context.Context) error {
+	select {
+	case bcryptSemaphore <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		return ErrTooManyRequests
+	}
+}
+
+func releaseBcrypt() { <-bcryptSemaphore }
+
+func validatePasswordLength(password string) error {
+	if len([]byte(password)) > bcryptMaxPasswordBytes {
+		return ErrPasswordTooLong
+	}
+	return nil
+}
+
 func (s *Service) Register(ctx context.Context, user user.User) (*ent.User, error) {
 	if !config.Get().RegistrationEnabled {
-		return nil, fmt.Errorf("registration is disabled")
+		return nil, ErrRegistrationDisabled
+	}
+	if err := validatePasswordLength(user.Password); err != nil {
+		return nil, err
 	}
 	// Reserve the system:api username so a malicious actor can't
 	// pre-register the row that EnsureSystemUser later expects to find.
@@ -98,7 +142,11 @@ func (s *Service) Register(ctx context.Context, user user.User) (*ent.User, erro
 		return nil, fmt.Errorf("user already exists")
 	}
 	// hash password
+	if err := acquireBcrypt(ctx); err != nil {
+		return nil, err
+	}
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), 14)
+	releaseBcrypt()
 	if err != nil {
 		return nil, fmt.Errorf("error hashing password: %v", err)
 	}
@@ -114,12 +162,33 @@ func (s *Service) Register(ctx context.Context, user user.User) (*ent.User, erro
 }
 
 func (s *Service) Login(ctx context.Context, uDto user.User) (*ent.User, error) {
-	u, err := s.Store.Client.User.Query().Where(entUser.Username(uDto.Username)).Only(ctx)
-	if err != nil {
+	if err := validatePasswordLength(uDto.Password); err != nil {
+		// Treat over-long input as invalid credentials, still paying bcrypt cost
+		// so it cannot be distinguished from a wrong password.
+		if acquireErr := acquireBcrypt(ctx); acquireErr != nil {
+			return nil, acquireErr
+		}
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte("invalid-password"))
+		releaseBcrypt()
 		return nil, fmt.Errorf("invalid credentials")
 	}
-	err = bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(uDto.Password))
+	u, err := s.Store.Client.User.Query().Where(entUser.Username(uDto.Username)).Only(ctx)
 	if err != nil {
+		// Keep timing uniform for unknown usernames so login cannot be used to
+		// enumerate accounts.
+		if acquireErr := acquireBcrypt(ctx); acquireErr != nil {
+			return nil, acquireErr
+		}
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(uDto.Password))
+		releaseBcrypt()
+		return nil, fmt.Errorf("invalid credentials")
+	}
+	if err := acquireBcrypt(ctx); err != nil {
+		return nil, err
+	}
+	compareErr := bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(uDto.Password))
+	releaseBcrypt()
+	if compareErr != nil {
 		return nil, fmt.Errorf("invalid credentials")
 	}
 
@@ -155,6 +224,9 @@ func (s *Service) ChangePassword(ctx context.Context, userId uuid.UUID, oldPassw
 	if oldPassword == newPassword {
 		return fmt.Errorf("new password must be different from old password")
 	}
+	if err := validatePasswordLength(newPassword); err != nil {
+		return err
+	}
 
 	// fetch user
 	u, err := s.Store.Client.User.Query().Where(entUser.ID(userId)).Only(ctx)
@@ -163,12 +235,20 @@ func (s *Service) ChangePassword(ctx context.Context, userId uuid.UUID, oldPassw
 	}
 
 	// validate old password is correct
+	if err := acquireBcrypt(ctx); err != nil {
+		return err
+	}
 	err = bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(oldPassword))
+	releaseBcrypt()
 	if err != nil {
 		return fmt.Errorf("invalid credentials")
 	}
 
+	if err := acquireBcrypt(ctx); err != nil {
+		return err
+	}
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), 14)
+	releaseBcrypt()
 	if err != nil {
 		return fmt.Errorf("error hashing password: %v", err)
 	}
@@ -184,6 +264,9 @@ func (s *Service) ChangePassword(ctx context.Context, userId uuid.UUID, oldPassw
 // OAuthUserCheck checks if the user from an OIDC flow needs to be created or updated.
 func (s *Service) OAuthUserCheck(ctx context.Context, userClaims OIDCCLaims) (*ent.User, error) {
 	log.Debug().Msgf("Checking if OAuth user exists: %v", userClaims.PreferredUsername)
+	if strings.TrimSpace(userClaims.Sub) == "" {
+		return nil, fmt.Errorf("OIDC subject (sub) claim is required")
+	}
 
 	// Reservation guard: an OIDC claim of "system:api" (or any
 	// case-variation) would, without this check, create or rename a
@@ -226,11 +309,13 @@ func (s *Service) OAuthUserCheck(ctx context.Context, userClaims OIDCCLaims) (*e
 	// Always keep username in sync with OIDC claim.
 	update := s.Store.Client.User.UpdateOne(user).SetUsername(userClaims.PreferredUsername)
 
-	// Only sync role when provider explicitly sends a ganymede-* or ganymede_* role group.
-	// This prevents manual role changes from being reset on each login.
-	if newRole, ok := roleFromGroups(userClaims.Groups); ok {
-		update = update.SetRole(newRole)
+	// Keep provider-managed roles in sync in both directions so removing a
+	// user from an IdP admin group revokes the Ganymede role on next login.
+	role, ok := roleFromGroups(userClaims.Groups)
+	if !ok {
+		role = utils.UserRole
 	}
+	update = update.SetRole(role)
 
 	updatedUser, err := update.Save(ctx)
 	if err != nil {

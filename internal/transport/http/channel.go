@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -11,7 +12,31 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/zibbp/ganymede/ent"
 	"github.com/zibbp/ganymede/internal/channel"
+	"github.com/zibbp/ganymede/internal/config"
+	"github.com/zibbp/ganymede/internal/utils"
 )
+
+func validateChannelImagePath(imagePath string) error {
+	if err := utils.ValidatePathWithinRoots(imagePath, config.GetEnvConfig().VideosDir); err != nil {
+		return fmt.Errorf("invalid image_path: %w", err)
+	}
+	return nil
+}
+
+// canManageRetention reports whether the caller is an administrator session or
+// holds a channel:admin API-key scope.
+func canManageRetention(c echo.Context) bool {
+	switch authMethod, _ := c.Get("auth_method").(string); authMethod {
+	case authMethodAPIKey:
+		scopes, _ := c.Get("api_key.scopes").(utils.ApiKeyScopes)
+		return scopes.Includes(utils.ApiKeyScopeChannelAdmin)
+	case authMethodLocal:
+		u := userFromContext(c)
+		return u != nil && roleSatisfies(u.Role, utils.AdminRole)
+	default:
+		return false
+	}
+}
 
 type ChannelService interface {
 	CreateChannel(channelDto channel.Channel) (*ent.Channel, error)
@@ -55,6 +80,12 @@ func (h *Handler) CreateChannel(c echo.Context) error {
 	}
 	if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
+	}
+	if err := validateChannelImagePath(ccr.ImagePath); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
+	}
+	if (ccr.Retention || ccr.RetentionDays != 0) && !canManageRetention(c) {
+		return ErrorResponse(c, http.StatusForbidden, "administrator privileges are required to configure retention settings")
 	}
 
 	if ccr.ExternalID == "" {
@@ -190,7 +221,19 @@ func (h *Handler) UpdateChannel(c echo.Context) error {
 	if err := channel.ValidateRetention(ccr.Retention, ccr.RetentionDays); err != nil {
 		return ErrorResponse(c, http.StatusBadRequest, err.Error())
 	}
-
+	if err := validateChannelImagePath(ccr.ImagePath); err != nil {
+		return ErrorResponse(c, http.StatusBadRequest, err.Error())
+	}
+	existing, err := h.Service.ChannelService.GetChannel(cUUID)
+	if err != nil {
+		if err.Error() == "channel not found" {
+			return ErrorResponse(c, http.StatusNotFound, err.Error())
+		}
+		return ErrorResponse(c, http.StatusInternalServerError, err.Error())
+	}
+	if (existing.Retention != ccr.Retention || existing.RetentionDays != ccr.RetentionDays) && !canManageRetention(c) {
+		return ErrorResponse(c, http.StatusForbidden, "administrator privileges are required to change retention settings")
+	}
 	ccDto := channel.Channel{
 		Name:          ccr.Name,
 		DisplayName:   ccr.DisplayName,

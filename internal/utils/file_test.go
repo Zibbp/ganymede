@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMoveFileCopyFallback(t *testing.T) {
@@ -159,4 +161,24 @@ func TestGetTotalSpaceOfDirectory_NonExistent(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for non-existent directory, got nil")
 	}
+}
+
+func TestReadLastLines(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, `log$(touch pwned);x.txt`)
+	require.NoError(t, os.WriteFile(path, []byte("one\r\ntwo\nthree"), 0o600))
+
+	got, err := ReadLastLines(path, 2)
+	require.NoError(t, err)
+	require.Equal(t, "two\nthree\n", string(got))
+	_, err = os.Stat(filepath.Join(dir, "pwned"))
+	require.True(t, os.IsNotExist(err))
+}
+
+func TestReadLastLinesEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.log")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	got, err := ReadLastLines(path, 5)
+	require.NoError(t, err)
+	require.Empty(t, got)
 }
