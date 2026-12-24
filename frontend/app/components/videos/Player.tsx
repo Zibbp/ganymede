@@ -10,7 +10,7 @@ import classes from "./Player.module.css"
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMounted } from '@/app/hooks/useMounted';
-import { env } from '@/app/lib/runtimeEnv';
+import { env, envBool } from '@/app/lib/runtimeEnv';
 import dayjs from 'dayjs';
 import { useLocale, useTranslations } from 'next-intl';
 import { ActionIcon, FloatingWindow } from '@mantine/core';
@@ -205,8 +205,8 @@ const VideoPlayer = ({ video, ref }: Params) => {
   const isHls = isArchiveActive(video.status) || video.video_path.endsWith("m3u8");
   const requiresMediaCredentials =
     isArchiveActive(video.status) ||
-    env("NEXT_PUBLIC_REQUIRE_LOGIN") === "true" ||
-    env("NEXT_PUBLIC_FORCE_LOGIN") === "true";
+    envBool("NEXT_PUBLIC_REQUIRE_LOGIN") ||
+    envBool("NEXT_PUBLIC_FORCE_LOGIN");
 
   const videoSrc = useMemo(() => {
     // Allow for processing videos to be played via HLS from the temp directory if enabled

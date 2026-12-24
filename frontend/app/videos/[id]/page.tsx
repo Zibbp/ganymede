@@ -12,7 +12,7 @@ import GanymedeLoadingText from "@/app/components/utils/GanymedeLoadingText";
 import useSettingsStore from "@/app/store/useSettingsStore";
 import useTheaterModeStore from "@/app/store/useTheaterModeStore";
 import { useFullscreenDocument, useMediaQuery } from "@mantine/hooks";
-import { env } from "@/app/lib/runtimeEnv";
+import { envBool } from "@/app/lib/runtimeEnv";
 import VideoLoginRequired from "@/app/components/videos/LoginRequired";
 import useAuthStore from "@/app/store/useAuthStore";
 import VideoPageClips from "@/app/components/videos/VideoClips";
@@ -66,8 +66,8 @@ const VideoPage = ({ params }: { params: Promise<Params> }) => {
   // check if login is required
   const isLoginRequired = () => {
     if (
-      (env('NEXT_PUBLIC_REQUIRE_LOGIN') == "true" ||
-        env('NEXT_PUBLIC_FORCE_LOGIN') == "true") &&
+      (envBool('NEXT_PUBLIC_REQUIRE_LOGIN') ||
+        envBool('NEXT_PUBLIC_FORCE_LOGIN')) &&
       !isLoggedIn
     ) {
       return true

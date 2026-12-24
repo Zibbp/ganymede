@@ -42,6 +42,13 @@ const SERVER_ENV_MAP: Record<string, string | undefined> = {
   ),
 };
 
+const TRUE_ENV_VALUES = new Set(["1", "t", "T", "TRUE", "true", "True"]);
+
+export function envBool(name: string): boolean {
+  const value = env(name);
+  return value !== undefined && TRUE_ENV_VALUES.has(value);
+}
+
 export function env(name: string): string | undefined {
   if (typeof window !== "undefined") {
     const value = window.__GANYMEDE_ENV__?.[name];

@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { authLogin, authRegister } from '@/app/hooks/useAuthentication';
 import { useRouter } from 'next/navigation';
 import useAuthStore from '@/app/store/useAuthStore';
-import { env } from '@/app/lib/runtimeEnv';
+import { env, envBool } from '@/app/lib/runtimeEnv';
 import { resetServerCache } from '@/app/lib/queryCache';
 import { showNotification } from '@mantine/notifications';
 import { useEffect, useState } from 'react';
@@ -67,7 +67,7 @@ export function AuthenticationForm({ type }: Props) {
 
   // If force SSO is enabled redirect immediately
   useEffect(() => {
-    if (env('NEXT_PUBLIC_FORCE_SSO_AUTH') == "true") {
+    if (envBool('NEXT_PUBLIC_FORCE_SSO_AUTH')) {
       handleSSOLogin()
     }
   }, [])
@@ -110,7 +110,7 @@ export function AuthenticationForm({ type }: Props) {
         {t('welcomeText')}, {t(type)} {t('with')}
       </Text>
 
-      {(env("NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON") == "true") ? (
+      {envBool("NEXT_PUBLIC_SHOW_SSO_LOGIN_BUTTON") ? (
         <Box>
           <Group grow mb="md" mt="md">
             <Button fullWidth onClick={handleSSOLogin}>{t('ssoButton')}</Button>

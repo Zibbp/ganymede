@@ -546,6 +546,9 @@ func (s *Service) GetVodsPagination(c echo.Context, limit int, offset int, chann
 				vod.ExtIDContainsFold(search),
 				vod.HasChannelWith(channel.NameContainsFold(search)),
 				vod.HasChannelWith(channel.ExtIDContainsFold(search)),
+				vodTextContainsFold(vod.FieldID, search),
+				vodTextContainsFold(vod.FieldStreamedAt, search),
+				vod.HasChannelWith(channelTextContainsFold(channel.FieldID, search)),
 			}
 			if id, err := uuid.Parse(search); err == nil {
 				predicates = append(predicates, vod.IDEQ(id), vod.HasChannelWith(channel.IDEQ(id)))
@@ -1299,7 +1302,9 @@ func applyVodSorting(query *ent.VodQuery, sortBy utils.VideoSort, sortOrder util
 		query = query.Order(ent.Desc(vod.FieldStreamedAt))
 	}
 
-	return query, nil
+	// A unique tie-breaker keeps LIMIT/OFFSET pagination deterministic when
+	// primary sort values are equal.
+	return query.Order(ent.Asc(vod.FieldID)), nil
 }
 
 func orderTerm(order utils.SortOrder) entsql.OrderTermOption {
@@ -1307,4 +1312,25 @@ func orderTerm(order utils.SortOrder) entsql.OrderTermOption {
 		return entsql.OrderAsc()
 	}
 	return entsql.OrderDesc()
+}
+
+func appendTextContainsFold(s *entsql.Selector, column, search string) {
+	s.Where(entsql.P().Append(func(b *entsql.Builder) {
+		b.WriteString("CAST(")
+		b.WriteString(s.C(column))
+		b.WriteString(" AS TEXT) ILIKE ")
+		b.Arg("%" + search + "%")
+	}))
+}
+
+func vodTextContainsFold(column, search string) predicate.Vod {
+	return func(s *entsql.Selector) {
+		appendTextContainsFold(s, column, search)
+	}
+}
+
+func channelTextContainsFold(column, search string) predicate.Channel {
+	return func(s *entsql.Selector) {
+		appendTextContainsFold(s, column, search)
+	}
 }

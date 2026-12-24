@@ -66,6 +66,30 @@ func TestGetVodsPaginationSearchAndAdminSorting(t *testing.T) {
 		require.Equal(t, v1.ID, result.Data[0].ID)
 	})
 
+	t.Run("search partial uuid, channel uuid, and streamed date", func(t *testing.T) {
+		result, err := service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, v1.ID.String()[:8], utils.SortDate, utils.SortOrderDesc)
+		require.NoError(t, err)
+		require.Equal(t, 1, result.TotalCount)
+		require.Equal(t, v1.ID, result.Data[0].ID)
+
+		result, err = service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, channelA.ID.String()[:8], utils.SortDate, utils.SortOrderDesc)
+		require.NoError(t, err)
+		require.Equal(t, 1, result.TotalCount)
+		require.Equal(t, v2.ID, result.Data[0].ID)
+
+		result, err = service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, v2.StreamedAt.Format("2006-01-02"), utils.SortDate, utils.SortOrderDesc)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, result.TotalCount, 1)
+		found := false
+		for _, item := range result.Data {
+			if item.ID == v2.ID {
+				found = true
+				break
+			}
+		}
+		require.True(t, found)
+	})
+
 	t.Run("search channel name and external id", func(t *testing.T) {
 		result, err := service.GetVodsPagination(c, 10, 0, uuid.Nil, nil, uuid.Nil, nil, "ext-new", utils.SortDate, utils.SortOrderDesc)
 		require.NoError(t, err)

@@ -5,7 +5,7 @@ import { I18nProvider } from '@videojs/react/i18n';
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import classes from "./SyncedVideoPlayer.module.css"
-import { env } from "@/app/lib/runtimeEnv";
+import { env, envBool } from "@/app/lib/runtimeEnv";
 import { useLocale } from 'next-intl';
 import { useMounted } from "@/app/hooks/useMounted";
 
@@ -80,8 +80,8 @@ const SyncedVideoPlayer = ({ src, vodId, title, poster, time, playing, muted }: 
   const isHls = src.endsWith(".m3u8");
   const chapterSrc = `${(env('NEXT_PUBLIC_API_URL') ?? '')}/api/v1/chapter/video/${vodId}/webvtt`;
   const requiresMediaCredentials =
-    env("NEXT_PUBLIC_REQUIRE_LOGIN") === "true" ||
-    env("NEXT_PUBLIC_FORCE_LOGIN") === "true";
+    envBool("NEXT_PUBLIC_REQUIRE_LOGIN") ||
+    envBool("NEXT_PUBLIC_FORCE_LOGIN");
 
   const mediaProps = {
     ref: videoEl,
