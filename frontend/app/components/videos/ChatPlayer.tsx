@@ -567,6 +567,7 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
         <ChatMessage
           key={comment._id}
           comment={comment}
+          platform={video.platform}
           showTimestamp={showChatTimestamps}
           timestampSeconds={showChatTimestamps ? getCommentTimestampSeconds(comment) : null}
           onTimestampClick={() => {
@@ -592,6 +593,7 @@ const ChatPlayer = ({ video, playerRef }: Params) => {
           <ChatChatterMessages
             key={chatterId}
             videoId={video.id}
+            platform={video.platform}
             timestampSeconds={getCommentTimestampSeconds}
             onTimestampClick={(contentOffsetSeconds) => {
               if (!Number.isFinite(contentOffsetSeconds)) return;

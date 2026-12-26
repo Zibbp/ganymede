@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 import { Comment, GanymedeChatMessageKind, GanymedeFormattedBadge, GanymedeFormattedMessageFragment, GanymedeFormattedMessageType } from "@/app/hooks/useChat";
+import { Platform } from "@/app/hooks/useVideos";
 import { durationToTime } from "@/app/util/util";
 import classes from "./ChatMessage.module.css"
 import { Text, Tooltip, UnstyledButton } from "@mantine/core"
@@ -9,6 +10,7 @@ import { MouseEvent, useId } from "react"
 
 interface Params {
   comment: Comment;
+  platform: Platform;
   highlightAnimation?: boolean;
   showTimestamp: boolean;
   timestampSeconds: number | null;
@@ -22,7 +24,6 @@ const SubscriberBadgeFallbackIcon = ({ label }: { label: string }) => {
   const starPath = "m10.6 2.4-.46-1.3a.15.15 0 0 0-.28 0L9.4 2.4c-1.2 3.4-3.6 5.8-7 7l-1.3.46a.15.15 0 0 0 0 .28l1.3.46c3.4 1.2 5.8 3.6 7 7l.46 1.3c.05.13.23.13.28 0l.46-1.3c1.2-3.4 3.6-5.8 7-7l1.3-.46a.15.15 0 0 0 0-.28l-1.3-.46c-3.4-1.2-5.8-3.6-7-7";
   return (
     <svg
-      className={classes.subscriberBadgeIcon}
       width="18"
       height="18"
       viewBox="0 0 20 20"
@@ -48,7 +49,7 @@ const SubscriberBadgeFallbackIcon = ({ label }: { label: string }) => {
   );
 };
 
-const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeconds, onTimestampClick, onUserNameClick }: Params) => {
+const ChatMessage = ({ comment, platform, highlightAnimation, showTimestamp, timestampSeconds, onTimestampClick, onUserNameClick }: Params) => {
   const t = useTranslations("VideoComponents");
   const hasTimestamp = timestampSeconds !== null;
   const timestampLabel = hasTimestamp ? durationToTime(Math.floor(timestampSeconds)) : "";
@@ -133,11 +134,13 @@ const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeco
         </Tooltip>
       );
     }
-    if (badge._id === "subscriber") {
+    if (platform === Platform.Kick && badge._id === "subscriber") {
       const label = t("chatSubscriberBadge");
       return (
         <Tooltip key={badge._id} label={label} position="top">
-          <SubscriberBadgeFallbackIcon label={label} />
+          <span className={classes.subscriberBadgeIcon}>
+            <SubscriberBadgeFallbackIcon label={label} />
+          </span>
         </Tooltip>
       );
     }

@@ -1,4 +1,5 @@
 import { Comment, useGetChatForChatterInVideo } from "@/app/hooks/useChat";
+import { Platform } from "@/app/hooks/useVideos";
 import {
   CloseButton,
   FloatingWindow,
@@ -15,6 +16,7 @@ import { processComment, type ChatProcessingMaps } from "@/app/util/chat"
 
 interface Params {
   videoId: string;
+  platform: Platform;
   chatterId: string;
   chatterLogin: string;
   chatterName: string;
@@ -29,6 +31,7 @@ interface Params {
 
 const ChatChatterMessages = ({
   videoId,
+  platform,
   chatterId,
   chatterLogin,
   chatterName,
@@ -105,6 +108,7 @@ const ChatChatterMessages = ({
                 key={comment._id}
                 highlightAnimation={comment._id === initialScrollMessageId}
                 comment={comment}
+                platform={platform}
                 showTimestamp={true}
                 timestampSeconds={timestampSeconds?.(comment) ?? null}
                 onTimestampClick={() => {

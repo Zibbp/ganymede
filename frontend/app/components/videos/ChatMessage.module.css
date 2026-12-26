@@ -163,7 +163,7 @@
   vertical-align: middle;
 }
 .subscriberBadgeIcon {
-  display: inline-block;
+  display: inline-flex;
   margin-right: 2px;
   vertical-align: middle;
 }
