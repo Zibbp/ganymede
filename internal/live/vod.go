@@ -217,7 +217,7 @@ OUTER:
 			continue
 		}
 		// Fall back to detail metadata when the list response omitted a timestamp.
-		if watch.VideoAge > 0 && video.CreatedAt.IsZero() && platformVideo.CreatedAt.Before(ageCutOff) {
+		if watch.VideoAge > 0 && video.CreatedAt.IsZero() && !platformVideo.CreatedAt.IsZero() && platformVideo.CreatedAt.Before(ageCutOff) {
 			logger.Debug().Str("video_id", video.ID).Msgf("skipping video; video is older than %d days.", watch.VideoAge)
 			continue
 		}
@@ -305,6 +305,9 @@ OUTER:
 		}
 		if err != nil {
 			log.Error().Err(err).Str("video_id", video.ID).Msgf("error archiving video")
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			continue
 		}
 		logger.Info().Str("video_id", video.ID).Msgf("archiving video")

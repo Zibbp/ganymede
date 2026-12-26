@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -151,19 +152,30 @@ type TwitchGQLNodeVideo struct {
 	Typename      string `json:"__typename"`
 }
 
+const twitchGQLTimeout = 30 * time.Second
+
+var (
+	twitchGQLURL        = "https://gql.twitch.tv/gql"
+	twitchGQLHTTPClient = &http.Client{Timeout: twitchGQLTimeout}
+)
+
 // GQLRequest sends a generic GQL request and returns the response.
-func twitchGQLRequest(body string) ([]byte, error) {
-	return twitchGQLRequestWithAuth(body, true)
+func twitchGQLRequest(ctx context.Context, body string) ([]byte, error) {
+	return twitchGQLRequestWithAuth(ctx, body, true)
 }
 
 // twitchGQLRequestWithAuth sends a generic GQL request and optionally includes the configured Twitch OAuth token.
-func twitchGQLRequestWithAuth(body string, includeAuth bool) ([]byte, error) {
-	client := &http.Client{}
+func twitchGQLRequestWithAuth(ctx context.Context, body string, includeAuth bool) ([]byte, error) {
+	client := twitchGQLHTTPClient
 	const maxAttempts = 3
 
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		req, err := http.NewRequest("POST", "https://gql.twitch.tv/gql", strings.NewReader(body))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, twitchGQLURL, strings.NewReader(body))
 		if err != nil {
 			return nil, fmt.Errorf("error creating request: %w", err)
 		}
@@ -176,14 +188,18 @@ func twitchGQLRequestWithAuth(body string, includeAuth bool) ([]byte, error) {
 		req.Header.Set("Sec-Fetch-Site", "same-site")
 		req.Header.Set("User-Agent", utils.ChromeUserAgent)
 
-		twitchToken := config.Get().Parameters.TwitchToken
-		if includeAuth && twitchToken != "" {
-			req.Header.Set("Authorization", fmt.Sprintf("OAuth %s", twitchToken))
+		if includeAuth {
+			if cfg := config.Get(); cfg != nil && cfg.Parameters.TwitchToken != "" {
+				req.Header.Set("Authorization", fmt.Sprintf("OAuth %s", cfg.Parameters.TwitchToken))
+			}
 		}
 
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("error sending request: %w", err)
+			if ctx.Err() != nil {
+				return nil, lastErr
+			}
 		} else {
 			bodyBytes, readErr := io.ReadAll(resp.Body)
 			if closeErr := resp.Body.Close(); closeErr != nil {
@@ -192,6 +208,9 @@ func twitchGQLRequestWithAuth(body string, includeAuth bool) ([]byte, error) {
 
 			if readErr != nil {
 				lastErr = fmt.Errorf("error reading response body: %w", readErr)
+				if ctx.Err() != nil {
+					return nil, lastErr
+				}
 			} else if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
 				lastErr = fmt.Errorf("received retryable status code: %d", resp.StatusCode)
 			} else {
@@ -200,7 +219,13 @@ func twitchGQLRequestWithAuth(body string, includeAuth bool) ([]byte, error) {
 		}
 
 		if attempt < maxAttempts {
-			time.Sleep(time.Duration(attempt) * 300 * time.Millisecond)
+			timer := time.NewTimer(time.Duration(attempt) * 300 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 
@@ -224,7 +249,7 @@ func parsePlaybackAccessTokenResponse(respBytes []byte) (*TwitchGQLPlaybackAcces
 	return &resp.Data.StreamPlaybackAccessToken, nil
 }
 
-func (c *TwitchConnection) TwitchGQLGetMutedSegments(id string) ([]TwitchGQLMutedSegment, error) {
+func (c *TwitchConnection) TwitchGQLGetMutedSegments(ctx context.Context, id string) ([]TwitchGQLMutedSegment, error) {
 	bodyBytes, err := json.Marshal(map[string]any{
 		"operationName": "VideoPlayer_MutedSegmentsAlertOverlay",
 		"variables": map[string]any{
@@ -242,7 +267,7 @@ func (c *TwitchConnection) TwitchGQLGetMutedSegments(id string) ([]TwitchGQLMute
 		return nil, fmt.Errorf("marshal muted segments request: %w", err)
 	}
 	body := string(bodyBytes)
-	respBytes, err := twitchGQLRequest(body)
+	respBytes, err := twitchGQLRequest(ctx, body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video muted segments: %w", err)
 	}
@@ -256,7 +281,7 @@ func (c *TwitchConnection) TwitchGQLGetMutedSegments(id string) ([]TwitchGQLMute
 	return resp.Data.Video.MuteInfo.MutedSegmentConnection.Nodes, nil
 }
 
-func (c *TwitchConnection) TwitchGQLGetVideo(id string) (*TwitchGQLVideo, error) {
+func (c *TwitchConnection) TwitchGQLGetVideo(ctx context.Context, id string) (*TwitchGQLVideo, error) {
 	bodyBytes, err := json.Marshal(map[string]any{
 		"query": `query($id: ID!){video(id:$id){broadcastType,resourceRestriction{id,type},game{id,name},title,createdAt,seekPreviewsURL}}`,
 		"variables": map[string]any{
@@ -267,7 +292,7 @@ func (c *TwitchConnection) TwitchGQLGetVideo(id string) (*TwitchGQLVideo, error)
 		return nil, fmt.Errorf("marshal video request: %w", err)
 	}
 	body := string(bodyBytes)
-	respBytes, err := twitchGQLRequest(body)
+	respBytes, err := twitchGQLRequest(ctx, body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video muted segments: %w", err)
 	}
@@ -281,7 +306,7 @@ func (c *TwitchConnection) TwitchGQLGetVideo(id string) (*TwitchGQLVideo, error)
 	return &resp.Data.Video, nil
 }
 
-func (c *TwitchConnection) TwitchGQLGetChapters(id string) ([]TwitchGQLChapterEdge, error) {
+func (c *TwitchConnection) TwitchGQLGetChapters(ctx context.Context, id string) ([]TwitchGQLChapterEdge, error) {
 	bodyBytes, err := json.Marshal(map[string]any{
 		"operationName": "VideoPlayer_ChapterSelectButtonVideo",
 		"variables": map[string]any{
@@ -299,7 +324,7 @@ func (c *TwitchConnection) TwitchGQLGetChapters(id string) ([]TwitchGQLChapterEd
 		return nil, fmt.Errorf("marshal chapters request: %w", err)
 	}
 	body := string(bodyBytes)
-	respBytes, err := twitchGQLRequest(body)
+	respBytes, err := twitchGQLRequest(ctx, body)
 	if err != nil {
 		return nil, fmt.Errorf("error getting video chapters: %w", err)
 	}
@@ -314,7 +339,7 @@ func (c *TwitchConnection) TwitchGQLGetChapters(id string) ([]TwitchGQLChapterEd
 }
 
 // TwitchGQLGetPlaybackAccessToken retrieves the playback access token for a live stream.
-func (c *TwitchConnection) TwitchGQLGetPlaybackAccessToken(channel string) (*TwitchGQLPlaybackAccessToken, error) {
+func (c *TwitchConnection) TwitchGQLGetPlaybackAccessToken(ctx context.Context, channel string) (*TwitchGQLPlaybackAccessToken, error) {
 	const playbackAccessTokenQuery = `query PlaybackAccessToken($isLive: Boolean!, $login: String!, $isVod: Boolean!, $vodID: ID!, $playerType: String!) {
 streamPlaybackAccessToken(channelName: $login, params: {platform: "web", playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isLive) {
 value
@@ -343,8 +368,11 @@ signature
 
 	twitchToken := config.Get().Parameters.TwitchToken
 	if twitchToken != "" {
-		respBytes, err := twitchGQLRequestWithAuth(body, true)
+		respBytes, err := twitchGQLRequestWithAuth(ctx, body, true)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			log.Warn().Err(err).Msg("failed to get playback access token with Twitch OAuth token, retrying without token")
 		} else {
 			token, parseErr := parsePlaybackAccessTokenResponse(respBytes)
@@ -355,7 +383,7 @@ signature
 		}
 	}
 
-	respBytes, err := twitchGQLRequestWithAuth(body, false)
+	respBytes, err := twitchGQLRequestWithAuth(ctx, body, false)
 	if err != nil {
 		return nil, fmt.Errorf("error getting playback access token without oauth token: %w", err)
 	}

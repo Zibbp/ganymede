@@ -57,14 +57,20 @@ func TestCheckChannelsForNewVideosEnqueuesOneJobPerChannel(t *testing.T) {
 	defer func() { _ = rows.Close() }()
 
 	seen := make(map[string]struct{})
+	rowCount := 0
 	for rows.Next() {
+		rowCount++
 		var raw []byte
 		require.NoError(t, rows.Scan(&raw))
 		var args CheckChannelForNewVideosArgs
 		require.NoError(t, json.Unmarshal(raw, &args))
 		require.NotEqual(t, uuid.Nil, args.LiveID)
-		seen[args.LiveID.String()] = struct{}{}
+		liveID := args.LiveID.String()
+		_, duplicate := seen[liveID]
+		require.False(t, duplicate, "duplicate active job for watched channel %s", liveID)
+		seen[liveID] = struct{}{}
 	}
 	require.NoError(t, rows.Err())
+	require.Equal(t, 2, rowCount)
 	require.Len(t, seen, 2)
 }

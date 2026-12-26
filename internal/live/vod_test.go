@@ -20,6 +20,7 @@ type vodWatchTestPlatform struct {
 
 	mu              sync.Mutex
 	videosByChannel map[string][]platform.VideoInfo
+	detailsByID     map[string]*platform.VideoInfo
 	getVideosCalls  map[string]int
 	getVideosCtxErr map[string]error
 	getVideoCalls   int
@@ -40,9 +41,17 @@ func (p *vodWatchTestPlatform) GetVideos(ctx context.Context, channelID string, 
 }
 
 func (p *vodWatchTestPlatform) GetVideo(ctx context.Context, id string, _ bool, _ bool) (*platform.VideoInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	p.mu.Lock()
 	p.getVideoCalls++
+	detail := p.detailsByID[id]
 	p.mu.Unlock()
+	if detail != nil {
+		return detail, nil
+	}
 
 	<-ctx.Done()
 	return nil, ctx.Err()
@@ -91,6 +100,25 @@ func TestCheckVodWatchedChannelsSkipsOldVideosBeforeFetchingDetails(t *testing.T
 		SetLive(titleWatch).
 		SaveX(ctx)
 
+	zeroTimestampChannel := store.Client.Channel.Create().
+		SetName("zero-timestamp").
+		SetExtID("zero-timestamp-ext").
+		SetDisplayName("zero-timestamp").
+		SetImagePath("").
+		SetPlatform(utils.PlatformTwitch).
+		SaveX(ctx)
+	zeroTimestampWatch := store.Client.Live.Create().
+		SetChannel(zeroTimestampChannel).
+		SetWatchVod(true).
+		SetDownloadArchives(true).
+		SetVideoAge(2).
+		SetBlacklistCategories(true).
+		SaveX(ctx)
+	store.Client.LiveCategory.Create().
+		SetName("Excluded").
+		SetLive(zeroTimestampWatch).
+		SaveX(ctx)
+
 	oldVideos := make([]platform.VideoInfo, 120)
 	for i := range oldVideos {
 		oldVideos[i] = platform.VideoInfo{
@@ -105,6 +133,16 @@ func TestCheckVodWatchedChannelsSkipsOldVideosBeforeFetchingDetails(t *testing.T
 			"title-filtered-ext": {
 				{ID: "filtered", Title: "skip me", CreatedAt: time.Now()},
 			},
+			"zero-timestamp-ext": {
+				{ID: "missing-list-timestamp", Title: "recent detail"},
+			},
+		},
+		detailsByID: map[string]*platform.VideoInfo{
+			"missing-list-timestamp": {
+				ID:        "missing-list-timestamp",
+				CreatedAt: time.Now().Add(-time.Hour),
+				Category:  stringPtr("Excluded"),
+			},
 		},
 		getVideosCalls:  map[string]int{},
 		getVideosCtxErr: map[string]error{},
@@ -115,9 +153,14 @@ func TestCheckVodWatchedChannelsSkipsOldVideosBeforeFetchingDetails(t *testing.T
 	defer cancel()
 	require.NoError(t, service.CheckVodWatchedChannels(checkCtx, zerolog.Nop()))
 
-	require.Zero(t, fake.getVideoCalls, "videos excluded by video_age or title regex must not trigger per-video API calls")
+	require.Equal(t, 1, fake.getVideoCalls, "only the zero-timestamp fallback should trigger a per-video API call")
 	require.Equal(t, 1, fake.getVideosCalls["old-videos-ext"])
 	require.Equal(t, 1, fake.getVideosCalls["title-filtered-ext"])
+	require.Equal(t, 1, fake.getVideosCalls["zero-timestamp-ext"])
 	require.Equal(t, 1, fake.getVideosCalls["healthy-ext"], "remaining watched channels must still be checked")
 	require.Empty(t, fake.getVideosCtxErr)
+}
+
+func stringPtr(value string) *string {
+	return &value
 }

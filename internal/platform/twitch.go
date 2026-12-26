@@ -39,7 +39,7 @@ func (c *TwitchConnection) GetVideo(ctx context.Context, id string, withChapters
 	}
 
 	// TODO: fix for restriction (sub-only)
-	gqlVideo, err := c.TwitchGQLGetVideo(id)
+	gqlVideo, err := c.TwitchGQLGetVideo(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (c *TwitchConnection) GetVideo(ctx context.Context, id string, withChapters
 
 	// get chapters
 	if withChapters {
-		gqlChapters, err := c.TwitchGQLGetChapters(info.ID)
+		gqlChapters, err := c.TwitchGQLGetChapters(ctx, info.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func (c *TwitchConnection) GetVideo(ctx context.Context, id string, withChapters
 
 	// get muted segments
 	if withMutedSegments {
-		gqlMutedSegments, err := c.TwitchGQLGetMutedSegments(info.ID)
+		gqlMutedSegments, err := c.TwitchGQLGetMutedSegments(ctx, info.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -805,7 +805,7 @@ func (c *TwitchConnection) GetClip(ctx context.Context, id string) (*ClipInfo, e
 
 // CheckIfStreamIsLive checks if a Twitch stream is live by attempting to parse the m3u8 playlist of the stream.
 func (c *TwitchConnection) CheckIfStreamIsLive(ctx context.Context, channelName string) (bool, error) {
-	token, err := c.TwitchGQLGetPlaybackAccessToken(channelName)
+	token, err := c.TwitchGQLGetPlaybackAccessToken(ctx, channelName)
 	if err != nil {
 		return false, fmt.Errorf("failed to get playback access token: %v", err)
 	}
@@ -842,7 +842,7 @@ func (c *TwitchConnection) CheckIfStreamIsLive(ctx context.Context, channelName 
 
 // GetStream fetches the m3u8 playlist for a live Twitch stream.
 func (c *TwitchConnection) GetStream(ctx context.Context, channelName string) (*hls.Multivariant, error) {
-	token, err := c.TwitchGQLGetPlaybackAccessToken(channelName)
+	token, err := c.TwitchGQLGetPlaybackAccessToken(ctx, channelName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get playback access token: %v", err)
 	}
