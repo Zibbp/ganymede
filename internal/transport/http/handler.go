@@ -270,6 +270,7 @@ func (h *Handler) mapRoutes() {
 	h.Server.HEAD(tempPrefix+"/*", tempH, AuthAPIKeyOrSessionMiddleware)
 
 	// RiverUI
+	h.Server.Any("/riverui", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.AdminRole))
 	h.Server.Any("/riverui/", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.AdminRole))
 	h.Server.Any("/riverui/*", echo.WrapHandler(h.RiverUIServer), AuthGuardMiddleware, AuthGetUserMiddleware, AuthUserRoleMiddleware(utils.AdminRole))
 

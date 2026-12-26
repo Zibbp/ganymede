@@ -236,7 +236,7 @@ const VideoPlayer = ({ video, ref }: Params) => {
   }, [video.status, video.id]);
 
   const chapterVttUrl = useCredentialedVtt(chapterSrc);
-  const thumbnailsVttUrl = useCredentialedVtt(thumbnailsSrc);
+  const thumbnailsVttUrl = useCredentialedVtt(thumbnailsSrc, true);
 
   const noteBookmarks = useMemo(
     () => extractVideoNoteTimestamps(video.notes, video.id),

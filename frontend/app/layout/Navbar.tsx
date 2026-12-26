@@ -19,6 +19,8 @@ interface NavLink {
   label: string;
   auth?: boolean;
   role?: UserRole;
+  /** Server-rendered route outside the Next.js app; use full navigation. */
+  external?: boolean;
   links?: NavLink[];
 }
 
@@ -54,7 +56,7 @@ export function Navbar() {
     },
     { link: '/playlists', label: t('links.playlists') },
     { link: '/queue', label: t('links.queue'), auth: true, role: UserRole.Editor },
-    { link: '/riverui/', label: t('links.tasks'), auth: true, role: UserRole.Admin },
+    { link: '/riverui/', label: t('links.tasks'), auth: true, role: UserRole.Admin, external: true },
     {
       link: '#',
       label: t('adminLinks.admin'),
@@ -129,6 +131,14 @@ export function Navbar() {
         );
       }
 
+      if (link.external) {
+        return (
+          <a key={link.label} href={link.link} className={className}>
+            {link.label}
+          </a>
+        );
+      }
+
       return (
         <Link key={link.label} href={link.link} className={className}>
           {link.label}
@@ -161,6 +171,14 @@ export function Navbar() {
               </div>
             </Collapse>
           </div>
+        );
+      }
+
+      if (link.external) {
+        return (
+          <a key={link.label} href={link.link} className={className} onClick={closeDrawer}>
+            {link.label}
+          </a>
         );
       }
 
