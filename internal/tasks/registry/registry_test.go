@@ -37,6 +37,7 @@ func TestEveryWorkerHasItsConfiguredTimeout(t *testing.T) {
 		{"download live chat", (&tasks.DownloadLiveChatWorker{}).Timeout(nil), 49 * time.Hour},
 		{"convert live chat", (&tasks.ConvertLiveChatWorker{}).Timeout(nil), 49 * time.Hour},
 		{"check new videos", (&tasks_periodic.CheckChannelsForNewVideosWorker{}).Timeout(nil), 10 * time.Minute},
+		{"check channel for new videos", (&tasks_periodic.CheckChannelForNewVideosWorker{}).Timeout(nil), 10 * time.Minute},
 		{"prune videos", (&tasks_periodic.PruneVideosWorker{}).Timeout(nil), time.Minute},
 		{"import categories", (&tasks_periodic.ImportCategoriesWorker{}).Timeout(nil), time.Minute},
 		{"authenticate platform", (&tasks_periodic.AuthenticatePlatformWorker{}).Timeout(nil), time.Minute},
@@ -56,7 +57,7 @@ func TestEveryWorkerHasItsConfiguredTimeout(t *testing.T) {
 		{"prune logs", (&tasks_periodic.PruneLogFilesWorker{}).Timeout(nil), 10 * time.Minute},
 	}
 
-	require.Len(t, tests, 31)
+	require.Len(t, tests, 32)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			require.Equal(t, test.want, test.got)

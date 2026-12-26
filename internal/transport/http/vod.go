@@ -1081,8 +1081,7 @@ func GenerateThumbnailsVTT(metadata SpriteMetadata) (string, error) {
 
 	// Generate VTT entries
 	for _, imagePath := range metadata.SpriteImages {
-		// Player / browser may not always escape the URL correctly, so we need to escape it ourselves to ensure it works in all cases
-		escapedImagePath := escapeURLPath(imagePath)
+		imageURL := spriteImageURL(cdnUrl, imagePath)
 
 		for row := 0; row < metadata.SpriteRows; row++ {
 			for col := 0; col < metadata.SpriteColumns; col++ {
@@ -1097,8 +1096,8 @@ func GenerateThumbnailsVTT(metadata SpriteMetadata) (string, error) {
 				x := col * metadata.SpriteWidth
 				y := row * metadata.SpriteHeight
 
-				entry := fmt.Sprintf("%s --> %s\n%s%s#xywh=%d,%d,%d,%d\n\n",
-					startTime, endTime, cdnUrl, escapedImagePath, x, y, metadata.SpriteWidth, metadata.SpriteHeight)
+				entry := fmt.Sprintf("%s --> %s\n%s#xywh=%d,%d,%d,%d\n\n",
+					startTime, endTime, imageURL, x, y, metadata.SpriteWidth, metadata.SpriteHeight)
 
 				builder.WriteString(entry)
 
@@ -1111,6 +1110,22 @@ func GenerateThumbnailsVTT(metadata SpriteMetadata) (string, error) {
 	}
 
 	return builder.String(), nil
+}
+
+// spriteImageURL builds a cue payload URL. Stored sprite paths are absolute in
+// production (/data/videos/...) but repo-relative in development
+// (dev/videos/...), so root relative paths and join CDN_URL with exactly one
+// slash. Video.js resolves cue URLs against the VTT track URL; an unrooted
+// relative path would resolve under the API route and 404.
+func spriteImageURL(cdnURL, imagePath string) string {
+	escapedImagePath := escapeURLPath(imagePath)
+	if cdnURL == "" {
+		if strings.HasPrefix(escapedImagePath, "/") {
+			return escapedImagePath
+		}
+		return "/" + escapedImagePath
+	}
+	return strings.TrimRight(cdnURL, "/") + "/" + strings.TrimLeft(escapedImagePath, "/")
 }
 
 func escapeURLPath(path string) string {
