@@ -865,6 +865,7 @@
     "chatJumpToTimestamp": "Перейти до {timestamp}",
     "chatEventGeneric": "Подія",
     "chatEventSub": "Підписка",
+    "chatSubscriberBadge": "Підписник",
     "chatEventResub": "Повторна підписка",
     "chatEventGiftSub": "Подарована підписка",
     "chatEventGiftBomb": "Масове дарування підписок",
