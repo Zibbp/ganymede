@@ -168,3 +168,32 @@ func TestGenerateThumbnailsVTTEscapesImagePath(t *testing.T) {
 		t.Fatalf("expected escaped URL in VTT.\nexpected contains: %q\nactual: %q", expectedURL, vtt)
 	}
 }
+
+func TestGenerateThumbnailsVTTRootsRelativeSpritePaths(t *testing.T) {
+	t.Setenv("TWITCH_CLIENT_ID", "test")
+	t.Setenv("TWITCH_CLIENT_SECRET", "test")
+
+	metadata := SpriteMetadata{
+		Duration:       60,
+		SpriteImages:   []string{"dev/videos/channel/sprites/sprite-000.jpg"},
+		SpriteInterval: 60,
+		SpriteRows:     1,
+		SpriteColumns:  1,
+		SpriteHeight:   124,
+		SpriteWidth:    220,
+	}
+
+	t.Run("without CDN_URL", func(t *testing.T) {
+		t.Setenv("CDN_URL", "")
+		vtt, err := GenerateThumbnailsVTT(metadata)
+		require.NoError(t, err)
+		require.Contains(t, vtt, "\n/dev/videos/channel/sprites/sprite-000.jpg#xywh=0,0,220,124\n")
+	})
+
+	t.Run("with CDN_URL", func(t *testing.T) {
+		t.Setenv("CDN_URL", "http://localhost:4000/")
+		vtt, err := GenerateThumbnailsVTT(metadata)
+		require.NoError(t, err)
+		require.Contains(t, vtt, "\nhttp://localhost:4000/dev/videos/channel/sprites/sprite-000.jpg#xywh=0,0,220,124\n")
+	})
+}
