@@ -5,7 +5,7 @@ import classes from "./ChatMessage.module.css"
 import { Text, Tooltip, UnstyledButton } from "@mantine/core"
 import { useTranslations } from "next-intl";
 import { IconBolt, IconMessageCircle, IconStar } from "@tabler/icons-react";
-import { MouseEvent } from "react"
+import { MouseEvent, useId } from "react"
 
 interface Params {
   comment: Comment;
@@ -15,6 +15,38 @@ interface Params {
   onTimestampClick: () => void;
   onUserNameClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }
+
+// Kick's web client renders this inline SVG when a subscriber badge has no custom image URL.
+const SubscriberBadgeFallbackIcon = ({ label }: { label: string }) => {
+  const gradientId = `subscriber-badge-gradient-${useId().replace(/:/g, "")}`;
+  const starPath = "m10.6 2.4-.46-1.3a.15.15 0 0 0-.28 0L9.4 2.4c-1.2 3.4-3.6 5.8-7 7l-1.3.46a.15.15 0 0 0 0 .28l1.3.46c3.4 1.2 5.8 3.6 7 7l.46 1.3c.05.13.23.13.28 0l.46-1.3c1.2-3.4 3.6-5.8 7-7l1.3-.46a.15.15 0 0 0 0-.28l-1.3-.46c-3.4-1.2-5.8-3.6-7-7";
+  return (
+    <svg
+      className={classes.subscriberBadgeIcon}
+      width="18"
+      height="18"
+      viewBox="0 0 20 20"
+      role="img"
+      aria-label={label}
+    >
+      <path d={starPath} fill="#000" />
+      <path d={starPath} fill={`url(#${gradientId})`} />
+      <defs>
+        <radialGradient
+          id={gradientId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientTransform="rotate(90 0 10) scale(9.29102)"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop stopColor="#e1ff00" />
+          <stop offset="1" stopColor="#2aa300" />
+        </radialGradient>
+      </defs>
+    </svg>
+  );
+};
 
 const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeconds, onTimestampClick, onUserNameClick }: Params) => {
   const t = useTranslations("VideoComponents");
@@ -88,6 +120,37 @@ const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeco
     )
   );
 
+  const renderBadge = (badge: GanymedeFormattedBadge) => {
+    if (badge.url) {
+      return (
+        <Tooltip key={badge._id} label={badge.title} position="top">
+          <img
+            className={classes.badge}
+            src={badge.url}
+            height="18"
+            alt={badge.title}
+          />
+        </Tooltip>
+      );
+    }
+    if (badge._id === "subscriber") {
+      const label = t("chatSubscriberBadge");
+      return (
+        <Tooltip key={badge._id} label={label} position="top">
+          <SubscriberBadgeFallbackIcon label={label} />
+        </Tooltip>
+      );
+    }
+    if (badge.title) {
+      return (
+        <Tooltip key={badge._id} label={badge.title} position="top">
+          <span className={classes.textBadge}>{badge.title}</span>
+        </Tooltip>
+      );
+    }
+    return null;
+  };
+
   const usernameComponent = (
     <Text
       fw={700}
@@ -137,25 +200,7 @@ const ChatMessage = ({ comment, highlightAnimation, showTimestamp, timestampSeco
         )}
         {/* badges */}
         <span>
-          {comment.ganymede_formatted_badges &&
-            comment.ganymede_formatted_badges.map(
-              (badge: GanymedeFormattedBadge) => (
-                badge.url ? (
-                  <Tooltip key={badge._id} label={badge.title} position="top">
-                    <img
-                      className={classes.badge}
-                      src={badge.url}
-                      height="18"
-                      alt={badge.title}
-                    />
-                  </Tooltip>
-                ) : badge.title ? (
-                  <Tooltip key={badge._id} label={badge.title} position="top">
-                    <span className={classes.textBadge}>{badge.title}</span>
-                  </Tooltip>
-                ) : null
-              )
-            )}
+          {comment.ganymede_formatted_badges?.map(renderBadge)}
         </span>
         {bitsSpent > 0 && (
           <span className={classes.bitsLabel}>

@@ -162,6 +162,11 @@
   padding-right: 2px;
   vertical-align: middle;
 }
+.subscriberBadgeIcon {
+  display: inline-block;
+  margin-right: 2px;
+  vertical-align: middle;
+}
 .textBadge {
   background: color-mix(in srgb, var(--mantine-color-gray-5) 20%, transparent);
   border-radius: 3px;

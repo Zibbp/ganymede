@@ -879,6 +879,7 @@
     "chatJumpToTimestamp": "Zu {timestamp} springen",
     "chatEventGeneric": "Ereignis",
     "chatEventSub": "Abo",
+    "chatSubscriberBadge": "Abonnent",
     "chatEventResub": "Abo erneuert",
     "chatEventGiftSub": "Geschenkabo",
     "chatEventGiftBomb": "Abo-Geschenkaktion",
