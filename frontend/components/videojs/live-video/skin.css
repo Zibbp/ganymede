@@ -54,6 +54,12 @@
       }
     }
 
+    @container media-root (width < 32rem) {
+      .video-controls-captions-button {
+        display: none;
+      }
+    }
+
     .video-controls-center {
       pointer-events: none;
       z-index: 30;
@@ -465,10 +471,6 @@
     }
 
     @container media-root (width < 12.5rem) {
-      .video-controls-compact-primary {
-        right: auto !important;
-      }
-
       .video-controls-time-slider,
       .video-controls-top-controls {
         display: none;
@@ -477,12 +479,6 @@
   }
 
   @scope (.media-skin[data-theme="default"][data-preset="live-video"]) {
-    @container media-root (width < 32rem) {
-      .video-controls-captions-menu {
-        display: none;
-      }
-    }
-
     .video-controls-spaced {
       gap: 1px;
     }
@@ -490,10 +486,22 @@
 
   @scope (.media-skin[data-theme="default"][data-preset="live-video"]) {
     @media (pointer: fine) {
-      .video-skin:not([data-controls-visible]),
-      :scope.video-skin:not([data-controls-visible]) {
+      .video-skin:not([data-controls-visible]):not([data-controls-disabled]),
+      :scope.video-skin:not([data-controls-visible]):not([data-controls-disabled]) {
         cursor: none;
       }
+    }
+
+    .video-skin > [data-cross-origin-frame],
+    :scope.video-skin > [data-cross-origin-frame] {
+      border-radius: inherit;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 0;
+      margin: 0;
+      display: block;
+      height: 100% !important;
     }
   }
 }

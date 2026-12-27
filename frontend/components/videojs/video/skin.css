@@ -175,21 +175,36 @@
     }
 
     .video-controls-center-seek {
-      backdrop-filter: var(--media-backdrop-filter-indicator);
-      background-color: var(--media-backdrop) !important;
-      color: var(--media-controls-foreground) !important;
+      background-color: var(--media-primary) !important;
+      color: var(--media-primary-foreground) !important;
       border-radius: 9999px !important;
-    }
-
-    @supports (color: color-mix(in lab, red, red)) {
-      .video-controls-center-seek {
-        background-color: color-mix(in oklab, var(--media-backdrop) 35%, transparent) !important;
-      }
     }
 
     @scope (.video-controls-center) {
       &:not([data-started]) .video-controls-center-seek {
         display: none !important;
+      }
+    }
+
+    @media (hover: hover) {
+      .video-controls-center-seek:hover {
+        background-color: var(--media-primary) !important;
+      }
+
+      @supports (color: color-mix(in lab, red, red)) {
+        .video-controls-center-seek:hover {
+          background-color: color-mix(in oklab, var(--media-primary) 85%, var(--media-primary-foreground)) !important;
+        }
+      }
+    }
+
+    .video-controls-center-seek:focus-visible {
+      background-color: var(--media-primary) !important;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .video-controls-center-seek:focus-visible {
+        background-color: color-mix(in oklab, var(--media-primary) 85%, var(--media-primary-foreground)) !important;
       }
     }
 
@@ -201,7 +216,7 @@
 
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
       .video-controls-center-seek {
-        background-color: var(--media-background) !important;
+        background-color: var(--media-primary) !important;
       }
     }
 
@@ -562,13 +577,24 @@
   @scope (.media-skin[data-theme="default"][data-preset="video"]) {
     .media-time-toggle {
       cursor: pointer;
+      font-family: inherit;
+      font-size: inherit;
+      line-height: inherit;
+      font-weight: inherit;
+      letter-spacing: inherit;
+      color: inherit;
       font-variant-numeric: tabular-nums;
       outline-offset: -2px;
       transition-property: outline-color, outline-offset;
       transition-duration: 0.15s;
       transition-duration: var(--media-duration-fast);
+      text-shadow: inherit;
+      background-color: #0000;
+      border-style: solid;
+      border-width: 0;
       border-radius: 0.25rem;
       outline: 2px solid #0000;
+      padding: 0;
       transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
     }
 
@@ -597,10 +623,22 @@
 
   @scope (.media-skin[data-theme="default"][data-preset="video"]) {
     @media (pointer: fine) {
-      .video-skin:not([data-controls-visible]),
-      :scope.video-skin:not([data-controls-visible]) {
+      .video-skin:not([data-controls-visible]):not([data-controls-disabled]),
+      :scope.video-skin:not([data-controls-visible]):not([data-controls-disabled]) {
         cursor: none;
       }
+    }
+
+    .video-skin > [data-cross-origin-frame],
+    :scope.video-skin > [data-cross-origin-frame] {
+      border-radius: inherit;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 0;
+      margin: 0;
+      display: block;
+      height: 100% !important;
     }
   }
 }

@@ -2,6 +2,7 @@ import { ArchiveStatus, isArchiveActive } from "@/app/util/archiveStatus";
 import { Video, VideoPlayer as VideoJsPlayer, usePlayer as useVodPlayer } from '@videojs/react/video';
 import { GanymedeLivePlayer as LiveVideoJsPlayer, useGanymedeLivePlayer as useLivePlayer } from './livePlayer';
 import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
+import { GoogleCast } from '@videojs/react/extensions/google-cast';
 import { I18nProvider } from '@videojs/react/i18n';
 import { VideoSkin } from '@/components/videojs/video/skin';
 import { LiveVideoSkin } from '@/components/videojs/live-video/skin';
@@ -441,6 +442,7 @@ const VideoPlayer = ({ video, ref }: Params) => {
               customControls={<PlayerCustomControls showChatControl={false} />}
             >
               <HlsJsVideo {...mediaProps} />
+              <GoogleCast title={video.title} poster={videoPoster} />
             </LiveVideoSkin>
             {showAbsoluteTime && <LiveAbsoluteTimeDisplay startedAt={startedAt} />}
             <LiveCatchUpSpeedReset />
@@ -478,6 +480,7 @@ const VideoPlayer = ({ video, ref }: Params) => {
                   )}
                 </Video>
               )}
+              <GoogleCast title={video.title} poster={videoPoster} />
             </VideoSkin>
             {showAbsoluteTime && <AbsoluteTimeDisplay startedAt={startedAt} />}
           </I18nProvider>

@@ -41,7 +41,7 @@
     .media-container:focus-visible,
     :scope.media-container:focus-visible {
       outline-offset: 2px;
-      outline-color: var(--media-ring);
+      outline-color: var(--media-focus-ring-color, var(--media-container-ring, var(--media-ring, currentColor)));
     }
 
     .media-container:fullscreen:after,

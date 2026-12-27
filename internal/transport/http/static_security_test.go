@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,32 @@ func TestStaticFileHandlerAllowsArchiveDotfiles(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "media", rec.Body.String())
 	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+}
+
+func TestSecurityHeadersAllowGoogleCast(t *testing.T) {
+	e := echo.New()
+	e.Use(securityHeadersMiddleware)
+	e.GET("/", func(c echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	sources := map[string]bool{}
+	for _, directive := range strings.Split(rec.Header().Get("Content-Security-Policy"), ";") {
+		fields := strings.Fields(strings.TrimSpace(directive))
+		if len(fields) == 0 || fields[0] != "script-src" {
+			continue
+		}
+		for _, source := range fields[1:] {
+			sources[source] = true
+		}
+	}
+	require.True(t, sources["'self'"])
+	require.True(t, sources["https://www.gstatic.com"])
+	require.True(t, sources["http://www.gstatic.com"])
 }
 
 func TestParseCORSOrigins(t *testing.T) {
