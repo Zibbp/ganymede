@@ -7,8 +7,8 @@ PGID=${PGID:-911}
 validate_id() {
   local name="$1" value="$2"
   case "$value" in
-    ''|*[!0-9]*|0)
-      echo "ERROR: $name must be a positive numeric ID, got '$value'" >&2
+    ''|*[!0-9]*)
+      echo "ERROR: $name must be a non-negative numeric ID, got '$value'" >&2
       exit 1
       ;;
   esac
