@@ -52,6 +52,9 @@ export function DefaultLiveVideoControls({ customControls }: DefaultLiveVideoCon
               <CaptionsButton className={'video-controls-captions-button'} />
             </ButtonTooltip>
             <LiveVideoSettingsMenu className={'video-controls-settings-button'} />
+          </Controls.Group>
+
+          <Controls.Group className={cn('video-controls-secondary', 'video-controls-top-controls')}>
             <ButtonTooltip side="top">
               <CastButton />
             </ButtonTooltip>
