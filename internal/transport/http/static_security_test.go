@@ -74,6 +74,22 @@ func TestStaticFileHandlerAllowsArchiveDotfiles(t *testing.T) {
 	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 }
 
+func TestSecurityHeadersAllowGoogleCast(t *testing.T) {
+	e := echo.New()
+	e.Use(securityHeadersMiddleware)
+	e.GET("/", func(c echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	csp := rec.Header().Get("Content-Security-Policy")
+	require.Contains(t, csp, "script-src 'self'")
+	require.Contains(t, csp, "https://www.gstatic.com")
+	require.Contains(t, csp, "http://www.gstatic.com")
+}
+
 func TestParseCORSOrigins(t *testing.T) {
 	origins := parseCORSOrigins("http://localhost:3000, https://Example.com/ , invalid, ftp://nope")
 	_, ok := origins["http://localhost:3000"]
