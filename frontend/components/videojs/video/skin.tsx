@@ -6,6 +6,7 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { BufferingIndicator } from '@/components/videojs/ui/buffering-indicator';
 import { Container } from '@/components/videojs/ui/container';
+import { ContextMenu } from '@/components/videojs/ui/context-menu';
 import { ErrorDialog } from '@/components/videojs/ui/error-dialog';
 import { Poster } from '@/components/videojs/ui/poster';
 import { Title } from '@/components/videojs/ui/title';
@@ -51,6 +52,7 @@ export function VideoSkin({
       <VideoHotkeys />
       <VideoGestures />
       <VideoStatusIndicators />
+      <ContextMenu />
     </Container>
   );
 }

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { AirPlayButton } from '@/components/videojs/ui/airplay-button';
 import { ButtonTooltip } from '@/components/videojs/ui/button-tooltip';
-import { CaptionsMenu } from '@/components/videojs/ui/captions-menu';
+import { CaptionsButton } from '@/components/videojs/ui/captions-button';
 import { CastButton } from '@/components/videojs/ui/cast-button';
 import { FullscreenButton } from '@/components/videojs/ui/fullscreen-button';
 import { LiveButton } from '@/components/videojs/ui/live-button';
@@ -37,9 +37,7 @@ export function DefaultLiveVideoControls({ customControls }: DefaultLiveVideoCon
       <Controls.Backdrop className={'video-controls-backdrop'} />
       <Controls.Content className={cn('video-controls', 'video-controls-content', 'video-controls-spaced')}>
         <Tooltip.Provider>
-          <Controls.Group
-            className={cn('video-controls-primary', 'video-controls-compact-primary', 'video-controls-spaced')}
-          >
+          <Controls.Group className={cn('video-controls-primary', 'video-controls-spaced')}>
             <ButtonTooltip side="top">
               <PlayButton />
             </ButtonTooltip>
@@ -50,12 +48,10 @@ export function DefaultLiveVideoControls({ customControls }: DefaultLiveVideoCon
               <TimeSlider className={'video-controls-time-slider'} />
             </Controls.Group>
             <VolumePopover />
-            <CaptionsMenu className={'video-controls-captions-menu'} />
-            {/* Quality, audio, and speed settings. */}
+            <ButtonTooltip side="top">
+              <CaptionsButton className={'video-controls-captions-button'} />
+            </ButtonTooltip>
             <LiveVideoSettingsMenu className={'video-controls-settings-button'} />
-          </Controls.Group>
-
-          <Controls.Group className={cn('video-controls-secondary', 'video-controls-top-controls')}>
             <ButtonTooltip side="top">
               <CastButton />
             </ButtonTooltip>

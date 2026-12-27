@@ -54,6 +54,12 @@
       }
     }
 
+    @container media-root (width < 32rem) {
+      .video-controls-captions-button {
+        display: none;
+      }
+    }
+
     .video-controls-center {
       pointer-events: none;
       z-index: 30;
@@ -347,18 +353,6 @@
       font-variant-numeric: tabular-nums;
     }
 
-    @container media-root (width < 15rem) {
-      .video-controls-settings-button {
-        display: none;
-      }
-    }
-
-    @container media-root (width >= 32rem) {
-      .video-controls-settings-button {
-        margin-inline-start: 1px;
-      }
-    }
-
     /* Center seek buttons for touch devices. */
     .video-controls-center-seek {
       backdrop-filter: var(--media-backdrop-filter-indicator);
@@ -396,89 +390,11 @@
         display: none !important;
       }
     }
-
-    .video-controls-secondary {
-      top: calc(var(--media-spacing) * 2);
-      right: calc(var(--media-spacing) * 2);
-      z-index: 30;
-      transform-origin: top;
-      border-radius: var(--media-controls-radius);
-      padding: calc(var(--media-spacing) * 0.5);
-      transition-property: filter, opacity, scale, translate;
-      transition-duration: 0.15s;
-      transition-duration: calc(var(--media-duration-controls) / 2);
-      align-items: center;
-      gap: 1px;
-      transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
-      display: flex;
-      position: absolute;
-    }
-
-    .video-controls-secondary:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
-      flex-direction: row-reverse;
-    }
-
-    @container media-root (width >= 32rem) {
-      .video-controls-secondary {
-        padding: 0;
-        position: static;
-      }
-    }
-
-    @container media-root (width < 32rem) {
-      .video-controls-secondary {
-        background-color: var(--media-popover);
-        color: var(--media-popover-foreground);
-        box-shadow:
-          0 0 0 1px var(--media-surface-border, var(--media-border)),
-          var(--media-shadow-surface);
-        backdrop-filter: var(--media-backdrop-filter-surface);
-      }
-
-      @scope (.video-controls-content) {
-        &:not([data-visible]) .video-controls-secondary {
-          pointer-events: none;
-          translate: 0 calc(var(--media-hidden-offset) * -1);
-          scale: var(--media-hidden-scale) var(--media-hidden-scale);
-          opacity: 0;
-          transition-duration: var(--media-duration-controls);
-        }
-      }
-
-      .video-controls-secondary:after {
-        content: "";
-        z-index: 10;
-        pointer-events: none;
-        border-radius: inherit;
-        box-shadow: var(--media-shadow-surface-inset);
-        position: absolute;
-        inset: 0;
-      }
-
-      @media (pointer: fine) {
-        @scope (.video-controls-content) {
-          &:not([data-visible]) .video-controls-secondary {
-            filter: blur(var(--media-hidden-blur));
-          }
-        }
-      }
-    }
-
-    @container media-root (width < 12.5rem) {
-      .video-controls-compact-primary {
-        right: auto !important;
-      }
-
-      .video-controls-time-slider,
-      .video-controls-top-controls {
-        display: none;
-      }
-    }
   }
 
   @scope (.media-skin[data-theme="default"][data-preset="live-video"]) {
     @container media-root (width < 32rem) {
-      .video-controls-captions-menu {
+      .video-controls-settings-button {
         display: none;
       }
     }
@@ -490,10 +406,22 @@
 
   @scope (.media-skin[data-theme="default"][data-preset="live-video"]) {
     @media (pointer: fine) {
-      .video-skin:not([data-controls-visible]),
-      :scope.video-skin:not([data-controls-visible]) {
+      .video-skin:not([data-controls-visible]):not([data-controls-disabled]),
+      :scope.video-skin:not([data-controls-visible]):not([data-controls-disabled]) {
         cursor: none;
       }
+    }
+
+    .video-skin > [data-cross-origin-frame],
+    :scope.video-skin > [data-cross-origin-frame] {
+      border-radius: inherit;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 0;
+      margin: 0;
+      display: block;
+      height: 100% !important;
     }
   }
 }
